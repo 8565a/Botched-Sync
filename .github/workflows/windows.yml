@@ -1,0 +1,74 @@
+# Builds the Windows installer (BotchedSync-Setup-<version>.exe) on GitHub's
+# Windows machines. Not run on every push (Linux comes first);
+# run it from the Actions tab ("Run workflow") or by pushing a v* tag. The installer is under the run's Artifacts; pushing a tag
+# like v0.3.0 also attaches it to a GitHub release.
+name: Windows build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # for attaching the installer to a release on tags
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zunesync
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git
+          pacboy: >-
+            toolchain:p cmake:p ninja:p pkgconf:p
+            qt6-base:p qt6-declarative:p qt6-websockets:p qt6-tools:p qt6-imageformats:p
+            taglib:p mpv:p ffmpeg:p libusb:p libgcrypt:p openssl:p libsystre:p
+
+      - name: Get libzune
+        run: git clone --depth 1 https://github.com/badgeromen/libzune.git libzune
+
+      - name: Get Zadig (Zune driver helper) and NSIS
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo pbatard/libwdi --pattern 'zadig-*.exe' --dir zadig
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+
+      - name: Build and package
+        run: |
+          export ZADIG="$(ls zadig/zadig-*.exe 2>/dev/null | head -1)"
+          set -o pipefail
+          bash zunesync/windows/build.sh 2>&1 | tee build.log
+
+      # If the build fails, put its errors where they show on the commit's
+      # checks (annotations), so they can be read without the full log.
+      - name: Report build errors
+        if: failure()
+        run: |
+          [ -f build.log ] || exit 0
+          grep -nE -A8 'error|Error|ERROR|undefined reference|No such file|not found|FAILED' build.log | head -90 > errs.txt || true
+          [ -s errs.txt ] || tail -40 build.log > errs.txt
+          split -l 15 errs.txt part_
+          for p in part_*; do echo "::error title=Windows build::$(sed 's/%/%25/g' "$p" | sed ':a;N;$!ba;s/\n/%0A/g')"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BotchedSync-Windows
+          path: |
+            zunesync/dist/BotchedSync-Setup-*.exe
+
+      - name: Attach to the release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: zunesync/dist/BotchedSync-Setup-*.exe

@@ -1,0 +1,23 @@
+# systemd service for the Botched Sync relay.
+# Copy to /etc/systemd/system/, then: sudo systemctl enable --now botched-relay
+[Unit]
+Description=Botched Sync relay (friend music sync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/botched-relay/botched_relay.py
+Environment=BOTCHED_RELAY_HOST=127.0.0.1
+Environment=BOTCHED_RELAY_PORT=8765
+# Optional: everyone has to type this into settings too.
+#Environment=BOTCHED_RELAY_PASSWORD=change-me
+DynamicUser=yes
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

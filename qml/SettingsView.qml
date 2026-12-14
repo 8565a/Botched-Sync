@@ -1,0 +1,956 @@
+// settings, in categories: collection (folders), zune, music (album art, Smart DJ),
+// videos (cover keys), jellyfin, appearance, about.
+import QtQuick
+import QtQuick.Dialogs
+
+Item {
+    id: settings
+
+    property string pickingFor: ""   // which field the folder dialog is filling
+    readonly property var categoryNames: ["collection", "zune", "music", "videos", "podcasts", "jellyfin", "appearance", "about"]
+    readonly property string category: root.settingsCategory   // kept on root so other pages can open a category
+    onCategoryChanged: flick.contentY = 0
+
+    function applyFolders() {
+        library.musicFolder = musicField.text
+        library.videoFolder = videoField.text
+        library.podcastFolder = podcastField.text
+        library.audiobookFolder = audiobookField.text
+        library.rescan()
+    }
+
+    function browseFor(kind, currentPath) {
+        pickingFor = kind
+        folderDialog.currentFolder = library.urlFromPath(currentPath)
+        folderDialog.open()
+    }
+
+    FolderDialog {
+        id: folderDialog
+        title: "choose your " + settings.pickingFor + " folder"
+        onAccepted: {
+            var path = library.pathFromUrl(selectedFolder)
+            if (settings.pickingFor === "music") musicField.text = path
+            else if (settings.pickingFor === "videos") videoField.text = path
+            else if (settings.pickingFor === "podcasts") podcastField.text = path
+            else if (settings.pickingFor === "audiobooks") audiobookField.text = path
+            settings.applyFolders()
+        }
+    }
+
+    // ---- podcast lists (OPML) from / for other podcast apps ----
+    FileDialog {
+        id: importDialog
+        title: "import a podcast list"
+        nameFilters: ["Podcast lists (*.opml *.xml *.txt)", "All files (*)"]
+        onAccepted: {
+            var n = podcasts.importOpml(selectedFile)
+            if (n < 0)
+                root.showMessage("couldn't read that file", "The app couldn't open that file.")
+            else if (n === 0)
+                root.showMessage("nothing new to add", "That list has no podcasts you aren't already subscribed to.")
+        }
+    }
+    FileDialog {
+        id: exportDialog
+        title: "export your podcast list"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "opml"
+        nameFilters: ["Podcast list (*.opml)"]
+        currentFolder: library.urlFromPath(library.podcastFolder)
+        onAccepted: {
+            if (podcasts.exportOpml(selectedFile))
+                root.showMessage("podcast list saved", "Open it in any podcast app to bring your shows along.")
+            else
+                root.showMessage("couldn't save the list", "The app couldn't write to that place.")
+        }
+    }
+    Connections {
+        target: podcasts
+        function onImportFinished(added, failed) {
+            root.showMessage("podcast list imported",
+                             added + (added === 1 ? " podcast" : " podcasts") + " added"
+                             + (failed > 0 ? ", " + failed + " couldn't be reached." : ".")
+                             + (added > 0 ? " The newest three episodes of each are downloading." : ""))
+        }
+    }
+
+    FileDialog {
+        id: pictureDialog
+        title: "choose your picture"
+        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)"]
+        onAccepted: if (!friends.setMyPicture(selectedFile))
+                        root.showMessage("couldn't use that image", "The app couldn't read that file as a picture.")
+    }
+
+    // Categories down the left, like the Zune software's settings.
+    Column {
+        id: categories
+        width: 190
+        spacing: 6
+        Text { text: "settings"; font.pixelSize: 26; font.weight: Font.Light; color: theme.text; bottomPadding: 14 }
+        Repeater {
+            model: settings.categoryNames
+            delegate: Text {
+                required property string modelData
+                text: modelData
+                font.pixelSize: 20
+                color: settings.category === modelData ? theme.accent
+                     : catArea.containsMouse ? theme.text : theme.dim
+                MouseArea {
+                    id: catArea
+                    anchors { fill: parent; margins: -4 }
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.settingsCategory = parent.modelData
+                }
+            }
+        }
+    }
+
+    Flickable {
+        id: flick
+        anchors { left: categories.right; leftMargin: 36; right: parent.right; top: parent.top; bottom: parent.bottom }
+        contentHeight: column.height + 20
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        Column {
+            id: column
+            width: Math.min(parent.width, 760)
+            spacing: 16
+            topPadding: 8
+
+            Column {
+                visible: settings.category === "collection"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "WHERE YOUR MEDIA IS STORED" }
+                FolderField {
+                    id: musicField; label: "music"; value: library.musicFolder
+                    onBrowse: settings.browseFor(label, text)
+                    onSubmitted: settings.applyFolders()
+                }
+                FolderField {
+                    id: videoField; label: "videos"; value: library.videoFolder
+                    onBrowse: settings.browseFor(label, text)
+                    onSubmitted: settings.applyFolders()
+                }
+                FolderField {
+                    id: podcastField; label: "podcasts"; value: library.podcastFolder
+                    onBrowse: settings.browseFor(label, text)
+                    onSubmitted: settings.applyFolders()
+                }
+                FolderField {
+                    id: audiobookField; label: "audiobooks"; value: library.audiobookFolder
+                    onBrowse: settings.browseFor(label, text)
+                    onSubmitted: settings.applyFolders()
+                }
+
+                Row {
+                    spacing: 24
+                    LinkText { text: "save and rescan"; color: theme.accent; font.pixelSize: 16; onClicked: settings.applyFolders() }
+                    Text {
+                        visible: library.scanning
+                        text: "scanning " + library.scanDone + " of " + library.scanTotal
+                        color: theme.dim
+                        font.pixelSize: 14
+                    }
+                    Text {
+                        visible: !library.scanning
+                        text: library.songCount + " songs in your collection"
+                        color: theme.dim
+                        font.pixelSize: 14
+                    }
+                }
+                ColumnHeader { text: "DUPLICATES" }
+                LinkText {
+                    text: "find duplicate songs"
+                    color: theme.accent
+                    font.pixelSize: 16
+                    enabled: !library.scanning
+                    onClicked: root.findDuplicates("collection")
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Finds the same song more than once (same title and artist, any spelling, about the same length), "
+                          + "shows which copy stays, and moves the extras to your trash after you look them over. "
+                          + "The copy on the original studio album stays over a greatest-hits, live or soundtrack copy."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    text: "find live recordings"
+                    color: theme.accent
+                    font.pixelSize: 16
+                    enabled: !library.scanning
+                    onClicked: root.findLive()
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Lists songs and albums marked live (\"(Live)\", \"Live at …\", Unplugged, In Concert) "
+                          + "so you can move the ones you don't want to your trash."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+            }
+            Column {
+                visible: settings.category === "zune"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "WHEN YOUR ZUNE CONNECTS" }
+                Pivot {
+                    items: ["copy new songs to this computer", "don't copy"]
+                    current: library.autoImport ? "copy new songs to this computer" : "don't copy"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => library.autoImport = (name !== "don't copy")
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "The first time a Zune connects, every song on it that isn't on this computer is copied into your "
+                          + "collection (music folder / Artist / Album). After that, songs you delete in Botched Sync "
+                          + "come off the Zune too, and they're never copied back."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                ColumnHeader { text: "AUDIOBOOKS READY AHEAD OF TIME" }
+                Pivot {
+                    items: ["on", "off"]
+                    current: zunePrep.enabled ? "on" : "off"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => zunePrep.enabled = name === "on"
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: (zunePrep.enabled
+                           ? "Audiobooks are turned into Zune-ready MP3s in the background, one file at a time, so sending a book "
+                             + "only copies files. "
+                           : "Audiobooks are converted when you send them, which takes longer. ")
+                          + (zunePrep.total > 0 ? zunePrep.ready + " of " + zunePrep.total + " parts ready, using "
+                             + library.formatSize(zunePrep.cacheBytes) + "." : "")
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Text {
+                    width: parent.width
+                    visible: zunePrep.status !== ""
+                    elide: Text.ElideRight
+                    text: zunePrep.status
+                    color: theme.accent
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    visible: zunePrep.cacheBytes > 0
+                    text: "delete the ready copies"
+                    font.pixelSize: 13
+                    onClicked: zunePrep.clear()
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "MUSIC SYNC" }
+                Pivot {
+                    items: ["all music", "only what i pick", "off"]
+                    current: library.musicSync === "all" ? "all music" : library.musicSync === "picked" ? "only what i pick" : "off"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => library.musicSync = name === "all music" ? "all" : name === "only what i pick" ? "picked" : "off"
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: library.musicSync === "all"
+                          ? "Every song in your collection goes to the Zune whenever it connects (songs already there are skipped). "
+                            + "If it fills up, syncing stops there."
+                        : library.musicSync === "picked"
+                          ? "Only what you mark goes to the Zune whenever it connects: right-click an artist, album or song and "
+                            + "choose \"Sync to Zune\". A marked artist or album takes in songs you add to it later. "
+                            + "Marked so far: " + (library.syncRevision >= 0 ? library.pickedCount() : 0) + "."
+                        : "Nothing goes to the Zune by itself. You can still right-click songs, albums or artists and choose "
+                          + "\"Send to Zune\"."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    visible: library.musicSync !== "off"
+                    text: device.connected ? "sync now" : "sync now (connect your zune first)"
+                    enabled: device.connected
+                    color: theme.accent
+                    font.pixelSize: 15
+                    onClicked: root.syncMusicNow(false)
+                }
+            }
+            Column {
+                visible: settings.category === "music"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "ALBUM ART" }
+                Row {
+                    spacing: 24
+                    LinkText {
+                        visible: !artFinder.busy
+                        text: "find missing album art"
+                        color: theme.accent
+                        font.pixelSize: 16
+                        onClicked: root.findMissingArt()
+                    }
+                    Text {
+                        visible: artFinder.busy && artFinder.status !== ""
+                        text: artFinder.status
+                        color: theme.dim
+                        font.pixelSize: 14
+                    }
+                    LinkText {
+                        visible: artFinder.busy
+                        text: "stop"
+                        onClicked: artFinder.cancel()
+                    }
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Looks up albums without a cover on MusicBrainz and the Cover Art Archive. "
+                          + "To choose a cover yourself, right-click an album and pick Find album art."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+
+                ColumnHeader { text: "SMART DJ" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: analyzer.running
+                          ? "Listening to your music: " + analyzer.done + " of " + analyzer.total + " songs. It runs in the background at low priority."
+                          : analyzer.analyzedCount + " songs analyzed. New songs are analyzed automatically."
+                    color: theme.text
+                    font.pixelSize: 14
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Smart DJ measures each song's tempo, energy, brightness and sound to build the mixes on quickplay "
+                          + "and Play Smart DJ mix on the right-click menu."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+            }
+            // Friend sync (also under "music": it only shares music)
+            Column {
+                visible: settings.category === "music"
+                width: parent.width
+                spacing: 16
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "FRIEND SYNC" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Share music with friends who use Botched Sync. Everyone puts in the same server and group code. "
+                          + "Then each of you can see the others' libraries under collection > friends, and choose to get "
+                          + "everything, only what you pick, or nothing from each person. Songs arrive in your music folder "
+                          + "under \"From Friends\" and are never deleted when a friend deletes theirs."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Pivot {
+                    id: fsOn
+                    items: ["on", "off"]
+                    current: friends.enabled ? "on" : "off"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => friends.configure(name === "on", fsServer.text, fsPassword.text, fsGroup.text, fsName.text, fsMatrix.text)
+                }
+                Row {
+                    spacing: 18
+                    Rectangle {   // your picture
+                        width: 72; height: 72; radius: 36
+                        color: theme.faint
+                        clip: true
+                        Text {
+                            anchors.centerIn: parent
+                            visible: friends.myPicture === ""
+                            text: fsName.text.length > 0 ? fsName.text.charAt(0).toUpperCase() : "?"
+                            color: theme.dim
+                            font.pixelSize: 32
+                            font.weight: Font.Light
+                        }
+                        Image {
+                            anchors.fill: parent
+                            visible: friends.myPicture !== ""
+                            source: friends.myPicture
+                            cache: false
+                            fillMode: Image.PreserveAspectCrop
+                        }
+                    }
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        EditField {
+                            id: fsName
+                            width: 260
+                            label: "your name (what friends see)"
+                            text: friends.myName
+                        }
+                        Row {
+                            spacing: 18
+                            LinkText { text: "choose picture"; onClicked: pictureDialog.open() }
+                            LinkText { visible: friends.myPicture !== ""; text: "remove picture"; onClicked: friends.clearMyPicture() }
+                        }
+                    }
+                }
+                EditField {
+                    id: fsMatrix
+                    width: 360
+                    label: "your Matrix ID (optional, for example @you:example.com)"
+                    text: friends.matrixId
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "With a Matrix ID, the music request bot invites you to the Music Requests room, "
+                          + "and your friends see your Matrix ID next to your name."
+                    color: theme.dim
+                    font.pixelSize: 12
+                }
+                EditField {
+                    id: fsServer
+                    width: 520
+                    label: "server address (for example wss://sync.example.com)"
+                    text: friends.server
+                }
+                EditField {
+                    id: fsPassword
+                    width: 300
+                    label: "server password (if the server has one)"
+                    text: friends.password
+                    Component.onCompleted: input.echoMode = TextInput.Password
+                }
+                Row {
+                    spacing: 14
+                    EditField {
+                        id: fsGroup
+                        width: 360
+                        label: "group code (everyone in the group uses the same one)"
+                        text: friends.group
+                    }
+                    LinkText {
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 7
+                        text: "make a new code"
+                        onClicked: fsGroup.text = friends.newGroupCode()
+                    }
+                    LinkText {
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 7
+                        text: "copy"
+                        onClicked: { fsGroup.input.selectAll(); fsGroup.input.copy(); fsGroup.input.deselect() }
+                    }
+                }
+                Row {
+                    spacing: 24
+                    LinkText {
+                        text: "save and connect"
+                        color: theme.accent
+                        font.pixelSize: 16
+                        onClicked: friends.configure(true, fsServer.text, fsPassword.text, fsGroup.text, fsName.text, fsMatrix.text)
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: friends.status
+                        color: theme.dim
+                        font.pixelSize: 13
+                    }
+                }
+
+                // Phone pairing: the Botched Sync phone app scans this to join the group.
+                ColumnHeader { text: "PHONE"; topPadding: 12 }
+                Text {
+                    width: Math.min(parent.width, 620)
+                    wrapMode: Text.WordWrap
+                    color: theme.dim
+                    font.pixelSize: 13
+                    text: "Stream your music and your friends' music on your phone with the Botched Sync Android app. "
+                          + "Open it, tap \"scan pairing code\" and point it at this code. It joins your group but "
+                          + "shares nothing back, and it won't show up as a friend. The code holds the server password, "
+                          + "so don't post it anywhere."
+                }
+                LinkText {
+                    id: pairLink
+                    property bool showing: false
+                    visible: friends.server !== "" && friends.group.length >= 8
+                    text: showing ? "hide pairing code" : "show pairing code"
+                    color: theme.accent
+                    onClicked: {
+                        showing = !showing
+                        if (showing) pairImage.source = friends.pairingCode()
+                    }
+                }
+                Rectangle {
+                    visible: pairLink.showing && pairLink.visible
+                    width: 260; height: 260
+                    color: "white"
+                    Image {
+                        id: pairImage
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        smooth: false
+                        fillMode: Image.PreserveAspectFit
+                    }
+                }
+            }
+            Column {
+                visible: settings.category === "videos"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "VIDEO COVERS" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Movie posters and TV show covers come from The Movie Database (TMDB) and TheTVDB. "
+                          + "Both need a free API key from your own account. Paste them here and press Enter; "
+                          + "they're stored only on this computer."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Row {
+                    spacing: 14
+                    EditField {
+                        id: tmdbField
+                        width: 520
+                        label: "The Movie Database (TMDB) API key or read access token: movies and TV"
+                        text: library.tmdbKey
+                        placeholder: "not set"
+                        onSubmitted: library.tmdbKey = text
+                    }
+                    LinkText {
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 7
+                        text: "get a key"
+                        onClicked: Qt.openUrlExternally("https://www.themoviedb.org/settings/api")
+                    }
+                }
+                Row {
+                    spacing: 14
+                    EditField {
+                        id: tvdbField
+                        width: 520
+                        label: "TheTVDB API key: TV shows"
+                        text: library.tvdbKey
+                        placeholder: "not set"
+                        onSubmitted: library.tvdbKey = text
+                    }
+                    LinkText {
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 7
+                        text: "get a key"
+                        onClicked: Qt.openUrlExternally("https://thetvdb.com/api-information")
+                    }
+                }
+                Row {
+                    spacing: 24
+                    LinkText {
+                        text: "save keys and find covers"
+                        color: theme.accent
+                        font.pixelSize: 15
+                        onClicked: {
+                            library.tmdbKey = tmdbField.text
+                            library.tvdbKey = tvdbField.text
+                            artFinder.findVideoPosters()
+                        }
+                    }
+                    Text {
+                        visible: artFinder.status !== ""
+                        text: artFinder.status
+                        color: theme.dim
+                        font.pixelSize: 13
+                    }
+                }
+            }
+            Column {
+                visible: settings.category === "podcasts"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "PODCASTS ON YOUR ZUNE" }
+                Pivot {
+                    items: ["newest 3", "newest 5", "off"]
+                    current: podcasts.zuneCount === 5 ? "newest 5" : podcasts.zuneCount === 3 ? "newest 3" : "off"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => podcasts.zuneCount = name === "newest 5" ? 5 : name === "newest 3" ? 3 : 0
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: podcasts.zuneCount > 0
+                          ? "Each time your Zune connects, the newest " + podcasts.zuneCount + " episodes of every show you "
+                            + "haven't played go on it, and episodes you finished come off. That many stay downloaded here "
+                            + "(at least 3); an episode still downloading goes the next time."
+                          : "Episodes only go to the Zune when you right-click them and choose \"Send to Zune\". "
+                            + "The newest 3 of every show still download here, and episodes you finish on the Zune still come off."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "PODCAST LIST" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Bring your shows over from another podcast app, or take them with you. "
+                          + "Podcast apps save the list as an OPML file (look for \"export\" in the old app's settings)."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Row {
+                    spacing: 28
+                    LinkText {
+                        text: "import list"
+                        color: theme.accent
+                        font.pixelSize: 16
+                        onClicked: importDialog.open()
+                    }
+                    LinkText {
+                        visible: podcasts.revision >= 0 && podcasts.shows().length > 0
+                        text: "export list"
+                        font.pixelSize: 16
+                        onClicked: exportDialog.open()
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: podcasts.status !== ""
+                        text: podcasts.status
+                        color: theme.dim
+                        font.pixelSize: 13
+                    }
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "DOWNLOADS" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Each podcast downloads its three newest episodes, and keeps the five newest it downloaded on its own. "
+                          + "Episodes you download yourself stay until you delete them. Older episodes are listed and play by streaming."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+            }
+            Column {
+                visible: settings.category === "jellyfin"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "JELLYFIN" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    visible: jellyfin.signedIn
+                    text: "Signed in as " + jellyfin.user + " on " + jellyfin.server + ". Your server's movies and TV shows are under collection > jellyfin."
+                    color: theme.text
+                    font.pixelSize: 14
+                }
+                LinkText {
+                    visible: jellyfin.signedIn
+                    text: "sign out"
+                    onClicked: jellyfin.signOut()
+                }
+                Column {
+                    visible: !jellyfin.signedIn
+                    spacing: 10
+                    Text {
+                        width: 620
+                        wrapMode: Text.WordWrap
+                        text: "Sign in to your Jellyfin server to browse, stream and download its movies and TV shows. "
+                              + "Botched Sync keeps a sign-in token on this computer, not your password."
+                        color: theme.dim
+                        font.pixelSize: 13
+                    }
+                    EditField {
+                        id: jfServer
+                        width: 520
+                        label: "server address (for example http://192.168.1.20:8096 or https://jellyfin.example.com)"
+                        text: jellyfin.server
+                        onSubmitted: jfUser.input.forceActiveFocus()
+                    }
+                    EditField {
+                        id: jfUser
+                        width: 300
+                        label: "username"
+                        text: jellyfin.user
+                        onSubmitted: jfPass.input.forceActiveFocus()
+                    }
+                    EditField {
+                        id: jfPass
+                        width: 300
+                        label: "password"
+                        Component.onCompleted: input.echoMode = TextInput.Password
+                        onSubmitted: jellyfin.signIn(jfServer.text, jfUser.text, jfPass.text)
+                    }
+                    Row {
+                        spacing: 20
+                        LinkText {
+                            text: "sign in"
+                            color: theme.accent
+                            font.pixelSize: 16
+                            onClicked: jellyfin.signIn(jfServer.text, jfUser.text, jfPass.text)
+                        }
+                        Text {
+                            visible: jellyfin.status !== ""
+                            text: jellyfin.status
+                            color: theme.dim
+                            font.pixelSize: 13
+                        }
+                    }
+                }
+            }
+            Column {
+                // Part of the podcasts category: boosts only apply to podcasts.
+                visible: settings.category === "podcasts"
+                width: parent.width
+                spacing: 16
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "LIGHTNING WALLET (BOOSTS)" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Connect a Lightning wallet to send boosts: sats with a message, straight to the podcasters, "
+                          + "split the way the show sets it up. This uses Nostr Wallet Connect, which Alby Hub, Coinos, "
+                          + "Primal and other wallets offer. In your wallet, add a connection for Botched Sync, give it a "
+                          + "budget (the most it can spend), and paste the code it shows here."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    visible: wallet.connected
+                    text: "Connected" + (wallet.alias !== "" ? " to " + wallet.alias : "")
+                          + (wallet.balance >= 0 ? ".  Balance: " + Number(wallet.balance).toLocaleString(Qt.locale(), "f", 0) + " sats" : ".")
+                    color: theme.text
+                    font.pixelSize: 15
+                }
+                Row {
+                    visible: wallet.connected
+                    spacing: 24
+                    LinkText { text: "refresh balance"; onClicked: wallet.refreshBalance() }
+                    LinkText { text: "disconnect"; onClicked: wallet.disconnectWallet() }
+                }
+                Column {
+                    visible: !wallet.connected
+                    spacing: 10
+                    EditField {
+                        id: nwcField
+                        width: 620
+                        label: "connection code (starts with nostr+walletconnect://)"
+                        Component.onCompleted: input.echoMode = TextInput.Password
+                        onSubmitted: wallet.connectWallet(text)
+                    }
+                    LinkText {
+                        text: "connect"
+                        color: theme.accent
+                        font.pixelSize: 16
+                        onClicked: wallet.connectWallet(nwcField.text)
+                    }
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    visible: wallet.status !== ""
+                    text: wallet.status
+                    color: theme.accent
+                    font.pixelSize: 13
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "BOOSTS" }
+                Row {
+                    spacing: 24
+                    EditField {
+                        width: 200
+                        label: "usual boost (sats)"
+                        text: String(wallet.defaultBoost)
+                        onSubmitted: wallet.defaultBoost = parseInt(text) || 1000
+                        onTextChanged: if (parseInt(text) > 0) wallet.defaultBoost = parseInt(text)
+                    }
+                    EditField {
+                        width: 300
+                        label: "your name on boosts (optional)"
+                        text: wallet.senderName
+                        onTextChanged: wallet.senderName = text
+                    }
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Boost from an episode's page (right-click an episode, Episode details). It shows up when the show "
+                          + "has set up Lightning payments. The connection code is kept in this app's settings on this computer; "
+                          + "the budget in your wallet is what keeps spending in check."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "STREAMING FROM YOUR ZUNE" }
+                EditField {
+                    width: 260
+                    label: "sats a minute (0 = off)"
+                    text: String(wallet.streamRate)
+                    onTextChanged: { const n = parseInt(text); if (!isNaN(n) && n >= 0) wallet.streamRate = n }
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "When your Zune connects, podcast episodes you finished on it come off the Zune and are marked played here. "
+                          + "If this is above 0, each one also streams sats to the show for its length "
+                          + (wallet.streamRate > 0 ? "(a 60-minute episode = " + Number(wallet.streamRate * 60).toLocaleString(Qt.locale(), "f", 0) + " sats)" : "")
+                          + ", split the way the show asks, once per episode. Only shows that take Lightning payments get anything."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+            }
+            Column {
+                visible: settings.category === "appearance"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "THEME" }
+                Pivot {
+                    items: ["light", "dark"]
+                    current: library.darkTheme ? "dark" : "light"
+                    size: 22
+                    weight: Font.Normal
+                    onPicked: (name) => library.darkTheme = (name === "dark")
+                }
+            }
+            Column {
+                visible: settings.category === "about"
+                width: parent.width
+                spacing: 16
+                ColumnHeader { text: "ABOUT" }
+                Row {
+                    spacing: 22
+                    Image {
+                        source: "qrc:/assets/botched-mark.png"
+                        height: 120
+                        width: Math.round(height * 400 / 444)
+                        smooth: true
+                        mipmap: true
+                    }
+                    Wordmark {
+                        anchors.verticalCenter: parent.verticalCenter
+                        size: 44
+                    }
+                }
+                Text {
+                    text: "Botched Sync  ·  alpha 1.0  ·  libzune " + device.libraryVersion
+                    color: theme.dim
+                    font.pixelSize: 14
+                }
+                LinkText {
+                    text: "your year"
+                    font.pixelSize: 15
+                    onClicked: root.page = "wrapped"
+                }
+                Text {
+                    text: "what you listened to and watched, december 1 to november 30"
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    text: "run first-time setup again"
+                    font.pixelSize: 15
+                    onClicked: root.showSetup = true
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "APP LAUNCHER" }
+                Column {
+                    id: launcher
+                    property string launchState: library.launcherState()
+                    property string problem: ""
+                    width: parent.width
+                    spacing: 8
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: launcher.problem !== "" ? launcher.problem
+                            : launcher.launchState === "this" ? "Botched Sync is in your app launcher."
+                            : launcher.launchState === "other" ? "Your app launcher opens a different copy of Botched Sync. Add this one to switch it over."
+                            : "Botched Sync isn't in your app launcher yet."
+                              + (library.runningAppImage() !== "" ? " Adding it copies the app to the Applications folder in your home folder, "
+                                 + "so it keeps working if you move or delete the download." : "")
+                        color: launcher.problem !== "" ? theme.accent : theme.dim
+                        font.pixelSize: 13
+                    }
+                    Row {
+                        spacing: 24
+                        LinkText {
+                            visible: launcher.launchState !== "this"
+                            text: "add to app launcher"
+                            font.pixelSize: 15
+                            onClicked: {
+                                launcher.problem = library.addToLauncher()
+                                launcher.launchState = library.launcherState()
+                            }
+                        }
+                        LinkText {
+                            visible: launcher.launchState !== "none"
+                            text: "remove from app launcher"
+                            font.pixelSize: 15
+                            onClicked: {
+                                library.removeFromLauncher()
+                                launcher.problem = ""
+                                launcher.launchState = library.launcherState()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // One folder row: label, editable path, "browse" button, and a warning
+    // if the folder doesn't exist.
+    component FolderField: Column {
+        id: field
+        property string label: ""
+        property string value: ""
+        property alias text: input.text
+        signal browse()
+        signal submitted()
+        width: 680
+        spacing: 4
+
+        Text { text: field.label; color: theme.text; font.pixelSize: 15 }
+        Row {
+            spacing: 14
+            Rectangle {
+                width: 560
+                height: 34
+                color: "transparent"
+                border.width: 1
+                border.color: input.activeFocus ? theme.accent : theme.faint
+                TextInput {
+                    id: input
+                    anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
+                    verticalAlignment: TextInput.AlignVCenter
+                    text: field.value
+                    color: theme.text
+                    font.pixelSize: 14
+                    clip: true
+                    selectByMouse: true
+                    selectionColor: theme.accent
+                    onAccepted: field.submitted()
+                }
+            }
+            LinkText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "browse"
+                font.pixelSize: 15
+                onClicked: field.browse()
+            }
+        }
+        Text {
+            visible: !library.folderExists(input.text)
+            text: "this folder doesn't exist"
+            color: theme.accent
+            font.pixelSize: 12
+        }
+    }
+}

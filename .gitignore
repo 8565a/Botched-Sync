@@ -1,0 +1,13 @@
+build/
+zunecheck
+.mtpz-data
+mtpz_keys.h
+build-release/
+dist/
+build-windows/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.keystore
+build-appimage/
