@@ -486,6 +486,15 @@ object Repo {
     fun partyFile(key: String, ext: String): File =
         File(streamDir, "$key.${ext.lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "mp3" }}")
 
+    /** A file the player can't read (say, WMA from before the computer converted for phones): drop it so it's fetched again. */
+    fun forgetCached(key: String) {
+        synchronized(lock) {
+            streamDir.listFiles { f -> f.name.startsWith("$key.") }?.forEach { it.delete() }
+            cached.value = cached.value - key
+            if (saved.value.containsKey(key)) unsave(listOfNotNull(saved.value[key]))
+        }
+    }
+
     fun markCached(key: String) {
         cached.value = cached.value + key
     }

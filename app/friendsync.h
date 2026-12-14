@@ -179,6 +179,9 @@ private:
 
     // songs going out
     QQueue<Upload> m_uploads;
+    // Phones can't play some formats (WMA, AIFF, APE...): those are converted to AAC first.
+    void sendToPhone(const QString &peer, const QString &key, const QString &path);
+    QHash<QString, QStringList> m_converting;   // song key -> phones waiting for its converted copy
     Upload m_up;
     QFile m_upFile;
     QCryptographicHash m_upHash{QCryptographicHash::Sha256};

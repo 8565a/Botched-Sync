@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QLocale>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -789,6 +790,10 @@ void FriendSync::onText(const QString &text)
             sendJson(no, from);
             return;
         }
+        if (r.phone) {
+            sendToPhone(from, key, path);
+            return;
+        }
         m_uploads.enqueue({from, key, path});
         if (!m_upFile.isOpen())
             startNextUpload();
@@ -996,6 +1001,84 @@ void FriendSync::finishDownload(bool ok, const QString &why)
 }
 
 // ---- sending songs ----
+
+// Formats Android's player reads as they are. Anything else (WMA from the Zune days, AIFF,
+// APE, WavPack...) is converted once to AAC in an .m4a and kept in the cache for next time.
+void FriendSync::sendToPhone(const QString &peer, const QString &key, const QString &path)
+{
+    static const QStringList playable = {
+        QStringLiteral("mp3"), QStringLiteral("m4a"), QStringLiteral("mp4"), QStringLiteral("aac"),
+        QStringLiteral("flac"), QStringLiteral("ogg"), QStringLiteral("oga"), QStringLiteral("opus"),
+        QStringLiteral("wav")};
+    auto queueUpload = [this](const QString &p, const QString &k, const QString &file) {
+        m_uploads.enqueue({p, k, file});
+        if (!m_upFile.isOpen())
+            startNextUpload();
+    };
+    if (playable.contains(QFileInfo(path).suffix().toLower())) {
+        queueUpload(peer, key, path);
+        return;
+    }
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/for-phones");
+    const QString out = dir + QLatin1Char('/') + key + QStringLiteral(".m4a");
+    const QFileInfo done(out);
+    if (done.exists() && done.size() > 0 && done.lastModified() >= QFileInfo(path).lastModified()) {
+        queueUpload(peer, key, out);
+        return;
+    }
+    if (m_converting.contains(key)) {
+        if (!m_converting[key].contains(peer))
+            m_converting[key].append(peer);
+        return;
+    }
+    m_converting.insert(key, {peer});
+    QDir().mkpath(dir);
+    QString ffmpeg = qEnvironmentVariable("ZUNE_FFMPEG");
+    if (ffmpeg.isEmpty())
+        ffmpeg = QStringLiteral("ffmpeg");
+    const QString tmp = out + QStringLiteral(".tmp.m4a");
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, key, out, tmp, queueUpload](int code, QProcess::ExitStatus st) {
+        proc->deleteLater();
+        const QStringList waiting = m_converting.take(key);
+        const bool ok = st == QProcess::NormalExit && code == 0 && QFileInfo(tmp).size() > 0
+                        && (QFile::remove(out), QFile::rename(tmp, out));
+        if (!ok) {
+            QFile::remove(tmp);
+            qWarning("friend sync: couldn't convert a song for a phone: %s", proc->readAllStandardError().left(300).constData());
+        }
+        for (const QString &peer : waiting) {
+            if (!m_friends.contains(peer) || !m_friends[peer].online)
+                continue;
+            if (ok) {
+                queueUpload(peer, key, out);
+            } else {
+                QJsonObject no;
+                no.insert(QStringLiteral("t"), QStringLiteral("nope"));
+                no.insert(QStringLiteral("k"), key);
+                sendJson(no, peer);
+            }
+        }
+    });
+    // AAC at 256 kbps, the header at the front so the phone can start playing while it arrives.
+    proc->start(ffmpeg, {QStringLiteral("-nostdin"), QStringLiteral("-y"), QStringLiteral("-v"), QStringLiteral("error"),
+                         QStringLiteral("-i"), path, QStringLiteral("-map"), QStringLiteral("0:a:0"),
+                         QStringLiteral("-c:a"), QStringLiteral("aac"), QStringLiteral("-b:a"), QStringLiteral("256k"),
+                         QStringLiteral("-movflags"), QStringLiteral("+faststart"), tmp});
+    if (!proc->waitForStarted(5000)) {
+        // no FFmpeg: tell the phones, so they don't wait
+        qWarning("friend sync: FFmpeg isn't available to convert a song for a phone");
+        const QStringList waiting = m_converting.take(key);
+        proc->disconnect(this);
+        proc->deleteLater();
+        for (const QString &p : waiting) {
+            QJsonObject no;
+            no.insert(QStringLiteral("t"), QStringLiteral("nope"));
+            no.insert(QStringLiteral("k"), key);
+            sendJson(no, p);
+        }
+    }
+}
 
 void FriendSync::startNextUpload()
 {

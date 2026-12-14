@@ -55,7 +55,17 @@ class PlaybackService : MediaSessionService() {
                 // skipping on every error made one problem start a download of every song.
                 val why = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.lastOrNull()
                     ?: error.errorCodeName
-                Repo.note("couldn't play \"${player.currentMediaItem?.mediaMetadata?.title ?: "?"}\": $why")
+                val key = player.currentMediaItem?.mediaId
+                val title = player.currentMediaItem?.mediaMetadata?.title ?: "?"
+                if (key != null && (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)) {
+                    // The phone can't play this kind of file. Computers with the latest Botched Sync convert
+                    // such songs for phones, so throw this copy away and the next try fetches a playable one.
+                    Repo.forgetCached(key)
+                    val ext = Repo.songFor(key)?.fileExt?.uppercase() ?: "this kind of"
+                    Repo.note("\"$title\" is a $ext file, which Android can't play. Whoever has it needs the latest " +
+                        "Botched Sync, which converts songs like this for phones. Try it again after they update.")
+                } else Repo.note("couldn't play \"$title\": $why")
                 if (why.contains("nobody who has this song is online") && skips < 3 && player.hasNextMediaItem()) {
                     skips++
                     player.seekToNextMediaItem()

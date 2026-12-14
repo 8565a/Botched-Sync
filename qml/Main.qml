@@ -682,9 +682,19 @@ Window {
         if (!device.connected || device.busy || device.info.authOk !== true || library.scanning) return
         if (zuneStopped) return   // you pressed cancel: nothing more by itself until it's plugged in again
         const name = device.info.name || "zune"
+        // Copying songs off the Zune happens only the first time a Zune connects.
         if (!library.zuneSeen(name)) {
+            if (library.autoImport && !library.folderExists(library.musicFolder)) {
+                // music folder missing (drive not mounted?): don't copy anywhere, try again next time
+                importCheckedThisConnection = true
+                showMessage("your music folder isn't there", "Botched Sync didn't copy your Zune's songs because "
+                            + library.musicFolder + " doesn't exist right now. If it's on a drive, plug the drive in "
+                            + "and reconnect the Zune, or pick the folder in settings > collection.")
+                return
+            }
             library.markZuneSeen(name)
             importCheckedThisConnection = true
+            if (!library.autoImport) return
             const missing = library.missingFrom(device.songs)
             if (missing.length > 0) importMissing(true, true)
             return
@@ -702,7 +712,6 @@ Window {
             }
             library.settleZuneRemovals(device.songs)
         }
-        maybeAutoImport()
         Qt.callLater(root.tryAutoSync)
     }
 
@@ -796,9 +805,6 @@ Window {
             confirmText: "copy",
             onConfirm: go
         })
-    }
-    function maybeAutoImport() {
-        if (library.autoImport && !importCheckedThisConnection) importMissing(true)
     }
 
     // ---- Smart DJ ----
@@ -1041,7 +1047,7 @@ Window {
                     root.showMessage("some songs stayed on your zune",
                                      failed + " of the songs you deleted here couldn't be removed from your Zune. "
                                      + "They'll be tried again next time it connects.")
-                Qt.callLater(root.maybeAutoImport)
+                Qt.callLater(root.zuneConnected)
                 return
             }
             if (failed > 0)

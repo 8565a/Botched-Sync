@@ -200,10 +200,10 @@ Item {
                 visible: settings.category === "zune"
                 width: parent.width
                 spacing: 16
-                ColumnHeader { text: "WHEN YOUR ZUNE CONNECTS" }
+                ColumnHeader { text: "THE FIRST TIME A ZUNE CONNECTS" }
                 Pivot {
-                    items: ["copy new songs to this computer", "don't copy"]
-                    current: library.autoImport ? "copy new songs to this computer" : "don't copy"
+                    items: ["copy its songs to this computer", "don't copy"]
+                    current: library.autoImport ? "copy its songs to this computer" : "don't copy"
                     size: 18
                     weight: Font.Normal
                     onPicked: (name) => library.autoImport = (name !== "don't copy")
@@ -211,9 +211,10 @@ Item {
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "The first time a Zune connects, every song on it that isn't on this computer is copied into your "
-                          + "collection (music folder / Artist / Album). After that, songs you delete in Botched Sync "
-                          + "come off the Zune too, and they're never copied back."
+                    text: "Only the first time a Zune connects, every song on it that isn't on this computer is copied into your "
+                          + "collection (music folder / Artist / Album). It never copies by itself after that: songs you delete "
+                          + "in Botched Sync come off the Zune too, and they're never copied back. To copy later, use "
+                          + "the \"copy … songs that aren't on this computer\" link on the device page."
                     color: theme.dim
                     font.pixelSize: 13
                 }
