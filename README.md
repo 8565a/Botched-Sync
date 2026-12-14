@@ -10,6 +10,15 @@ audiobooks and listen parties through a small server you run yourselves.
 It's built on [libzune](https://github.com/badgeromen/libzune) and has been
 used mostly with the Zune 30. Other Zunes that libzune supports should work too.
 
+![Your music collection, with the Zune and the player along the bottom](docs/screenshots/collection.png)
+
+| Squirt: friends' music and listen parties | Device: what's on your Zune |
+| --- | --- |
+| ![Squirt: a friend's songs you don't have yet, and the listen party panel](docs/screenshots/squirt.png) | ![Device: the Zune's storage, battery and songs](docs/screenshots/device.png) |
+
+**Get it:** the Linux AppImage is on the [Releases](https://github.com/8565a/Botched-Sync/releases) page,
+or build it yourself with the steps below.
+
 ---
 
 ## What's in this repository
