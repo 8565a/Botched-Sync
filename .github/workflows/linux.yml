@@ -1,0 +1,54 @@
+# Builds the Linux AppImage (Botched_Sync-<version>-x86_64.AppImage) on GitHub's machines
+# and attaches it to a release on the Releases page.
+#   - Actions tab -> "Linux AppImage" -> Run workflow (pick the release tag; it's made if it doesn't exist)
+#   - or push a tag that starts with v (for example v1.0.0-alpha2)
+# Built on Ubuntu 24.04, so it runs on that and anything newer (the AppImage uses the
+# system's C library).
+name: Linux AppImage
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to attach the AppImage to
+        default: v1.0.0-alpha1
+        required: true
+
+permissions:
+  contents: write   # for creating the release and attaching the AppImage
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zunesync   # setup.sh puts libzune next to it
+
+      - name: Build tools, Qt, libzune and the app (setup.sh)
+        run: bash zunesync/setup.sh
+
+      - name: Make the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'   # GitHub's machines have no FUSE
+        run: bash zunesync/packaging/make-appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BotchedSync-AppImage
+          path: zunesync/dist/*.AppImage
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        working-directory: zunesync
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+              --title "Botched Sync ${TAG#v}" \
+              --notes "Botched Sync for Linux. Download the .AppImage, make it runnable (right-click > Properties > Allow executing, or chmod +x), and open it. Settings > about > \"add to app launcher\" puts it in your app menu. On some Arch installs AppImages need the fuse2 package."
+          fi
+          gh release upload "$TAG" dist/*.AppImage --clobber
