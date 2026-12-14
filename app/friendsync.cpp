@@ -477,6 +477,24 @@ void FriendSync::sendIndex(const QString &to)
 
 // ---- messages ----
 
+QVariantMap FriendSync::songAt(const QString &path) const
+{
+    QVariantMap m;
+    if (path.isEmpty())
+        return m;
+    for (const Track &t : m_library->tracks()) {
+        if (t.path != path)
+            continue;
+        m.insert(QStringLiteral("key"), songKey(t.artist, t.album, t.title));
+        m.insert(QStringLiteral("title"), t.title);
+        m.insert(QStringLiteral("artist"), t.artist);
+        m.insert(QStringLiteral("album"), t.album);
+        m.insert(QStringLiteral("path"), t.path);
+        break;
+    }
+    return m;
+}
+
 QStringList FriendSync::peersWithSong(const QString &key) const
 {
     QStringList out;

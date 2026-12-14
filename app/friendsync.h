@@ -99,6 +99,8 @@ public:
     bool canSend() const;   // room in the send buffer (big transfers wait for it)
     // Online friends (not phones) whose song list has this song.
     QStringList peersWithSong(const QString &key) const;
+    // The song in your collection at this file: { key, title, artist, album }, or empty.
+    QVariantMap songAt(const QString &path) const;
     static QString keyOf(const QString &artist, const QString &album, const QString &title);
 
 signals:

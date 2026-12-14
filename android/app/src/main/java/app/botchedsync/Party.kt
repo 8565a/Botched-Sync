@@ -74,6 +74,11 @@ object Party {
     private var dlImg = ""
     private var dlHash = MessageDigest.getInstance("SHA-256")
     private var lastHeard = 0L
+    private var wantFrom = ""                       // who we asked for the song
+    private val tried = HashSet<String>()
+    private var askedAt = 0L
+
+    private fun title(): String = state.optString("title").ifBlank { "this song" }
 
     private fun update(f: (PartyUi) -> PartyUi) {
         ui.value = f(ui.value)
@@ -93,7 +98,13 @@ object Party {
                 if (SystemClock.elapsedRealtime() - lastHeard > 25_000) {
                     status("lost ${u.hostName}'s listen party (nothing heard for a while)")
                     update { it.copy(hostId = "", members = emptyList()) }
-                } else applyState()
+                } else {
+                    if (wantKey.isNotEmpty() && askedAt > 0 && SystemClock.elapsedRealtime() - askedAt > 15_000) {
+                        askedAt = 0
+                        finishSong(false, "no answer")
+                    }
+                    applyState()
+                }
             }
             // forget parties not announced for a minute
             val now = System.currentTimeMillis()
@@ -128,24 +139,40 @@ object Party {
         sendOpen()
     }
 
+    /** What the host is playing: key, title, artist, album. Never blank while a song is on. */
+    private fun nowPlaying(): List<String> {
+        val item = player?.currentMediaItem ?: return listOf("", "", "", "")
+        val key = item.mediaId   // every MediaItem's id is the song key (artist + album + title)
+        val m = item.mediaMetadata
+        val s = Repo.songFor(key)
+        val title = m.title?.toString()?.ifBlank { null } ?: s?.title ?: ""
+        val artist = m.artist?.toString()?.ifBlank { null } ?: s?.artist?.ifBlank { null } ?: s?.shownArtist ?: ""
+        val album = m.albumTitle?.toString()?.ifBlank { null } ?: s?.album ?: ""
+        return listOf(if (title.isEmpty()) "" else key, title, artist, album)
+    }
+
+    private var lastSentKey = ""
+
     private fun sendOpen() {
         if (!ui.value.hosting) return
-        val item = player?.currentMediaItem
+        val (_, title, artist) = nowPlaying()
         send(JSONObject().put("t", "party-open").put("name", Repo.settings.value.name)
-            .put("title", item?.mediaMetadata?.title?.toString() ?: "")
-            .put("artist", item?.mediaMetadata?.artist?.toString() ?: ""), "*")
+            .put("title", title).put("artist", artist), "*")
     }
 
     private fun sendState(to: String) {
         if (!ui.value.hosting) return
         val p = player
-        val item = p?.currentMediaItem
-        val m = item?.mediaMetadata
+        val (key, title, artist, album) = nowPlaying()
+        if (key != lastSentKey) {
+            lastSentKey = key
+            Repo.note("listen party: sent \"$title\" (${if (key.isEmpty()) "nothing playing" else "playing"})")
+        }
         send(JSONObject().put("t", "party-state").put("host", Repo.myId).put("seq", ++seq)
-            .put("key", item?.mediaId ?: "")
-            .put("title", m?.title?.toString() ?: "")
-            .put("artist", m?.artist?.toString() ?: "")
-            .put("album", m?.albumTitle?.toString() ?: "")
+            .put("key", key)
+            .put("title", title)
+            .put("artist", artist)
+            .put("album", album)
             .put("durMs", (p?.duration ?: 0L).coerceAtLeast(0))
             .put("posMs", p?.currentPosition ?: 0L)
             .put("playing", p?.isPlaying == true), to)
@@ -247,7 +274,9 @@ object Party {
         if (state.length() == 0) return
         if (key.isEmpty()) {
             p.pause()
-            status("in ${u.hostName}'s listen party: nothing playing yet")
+            status(if (state.optBoolean("playing"))
+                "${u.hostName}'s music isn't coming through. Their Botched Sync needs the latest update."
+            else "in ${u.hostName}'s listen party: nothing playing yet")
             return
         }
         if (p.currentMediaItem?.mediaId != key || playingKey != key) {
@@ -281,10 +310,26 @@ object Party {
 
     private fun askForSong() {
         wantKey = state.optString("key")
+        tried.clear()
         dropDownload()
         player?.pause()   // don't keep playing the last song over the new one
-        send(JSONObject().put("t", "party-want").put("k", wantKey), ui.value.hostId)
-        status("getting \"${state.optString("title")}\" from ${ui.value.hostName}...")
+        Repo.note("listen party: ${ui.value.hostName} is playing \"${title()}\", which isn't on the phone or in anyone's shared music; asking them for it")
+        askFrom(ui.value.hostId)
+    }
+
+    private fun askFrom(id: String) {
+        wantFrom = id
+        askedAt = SystemClock.elapsedRealtime()
+        send(JSONObject().put("t", "party-want").put("k", wantKey), id)
+        status("getting \"${title()}\" from ${if (id == ui.value.hostId) ui.value.hostName else Repo.nameOf(id)}...")
+    }
+
+    /** The host couldn't send it: anyone else online whose library has it (computers help with songs they have). */
+    private fun askNext(): Boolean {
+        tried.add(wantFrom)
+        val next = Repo.holdersOf(wantKey).firstOrNull { it !in tried } ?: return false
+        askFrom(next)
+        return true
     }
 
     private fun dropDownload() {
@@ -294,7 +339,7 @@ object Party {
         dlPart = null
     }
 
-    private fun finishSong(ok: Boolean) {
+    private fun finishSong(ok: Boolean, why: String = "") {
         try { dl?.close() } catch (_: Exception) {}
         dl = null
         val part = dlPart
@@ -302,12 +347,15 @@ object Party {
         dlPart = null
         if (ok && part != null && final != null && part.renameTo(final)) {
             Repo.markCached(wantKey)
-            Repo.note("listen party: got \"${state.optString("title")}\" from ${ui.value.hostName}")
+            Repo.note("listen party: got \"${title()}\"")
             wantKey = ""
             applyState()   // play it, at where the host is now
         } else {
             part?.delete()
-            status("couldn't get \"${state.optString("title")}\" from ${ui.value.hostName}; waiting for the next song")
+            val who = if (wantFrom == ui.value.hostId) ui.value.hostName else Repo.nameOf(wantFrom)
+            Repo.note("listen party: couldn't get \"${title()}\" from $who: $why")
+            if (askNext()) return
+            status("couldn't get \"${title()}\" ($why), and nobody else online has it; waiting for the next song")
             // wantKey stays, so this song isn't asked for again in a loop
         }
     }
@@ -345,6 +393,11 @@ object Party {
             }
             t == "party-state" && from == u.hostId -> {
                 if (m.optInt("seq") < state.optInt("seq") && m.optString("key") == state.optString("key")) return
+                if (m.optString("key") != state.optString("key") || state.length() == 0) {
+                    Repo.note(if (m.optString("key").isEmpty())
+                        "listen party: ${u.hostName} isn't playing a song" + (if (m.optBoolean("playing")) " (but music is on: their Botched Sync needs updating)" else "")
+                    else "listen party: host is on \"${m.optString("title")}\" by ${m.optString("artist")}")
+                }
                 state = m
                 stateAt = SystemClock.elapsedRealtime()
                 lastHeard = stateAt
@@ -356,8 +409,9 @@ object Party {
                     uploads.put(from to m.optString("k"))
                 }
             }
-            from == u.hostId && wantKey.isNotEmpty() && m.optString("k") == wantKey -> {
-                lastHeard = SystemClock.elapsedRealtime()
+            from == wantFrom && wantKey.isNotEmpty() && m.optString("k") == wantKey -> {
+                if (from == u.hostId) lastHeard = SystemClock.elapsedRealtime()
+                askedAt = SystemClock.elapsedRealtime()
                 when (t) {
                     "party-file" -> {
                         dlSize = m.optDouble("size", 0.0).toLong()
@@ -374,13 +428,14 @@ object Party {
                         out.write(data)
                         dlHash.update(data)
                         dlGot += data.size
-                        if (dlGot > dlSize) finishSong(false)
+                        if (dlGot > dlSize) finishSong(false, "more arrived than was sent")
                     }
                     "party-end" -> if (dl != null) {
                         val hex = dlHash.digest().joinToString("") { "%02x".format(it) }
-                        finishSong(dlGot == dlSize && hex == m.optString("sha256"))
+                        finishSong(dlGot == dlSize && hex == m.optString("sha256"),
+                            if (dlGot != dlSize) "only part of it arrived" else "it arrived damaged")
                     }
-                    "party-nope" -> finishSong(false)
+                    "party-nope" -> finishSong(false, "they don't have the file for it")
                 }
             }
         }

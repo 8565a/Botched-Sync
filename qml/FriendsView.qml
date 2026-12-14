@@ -143,7 +143,7 @@ Item {
                     text: "start a listen party"
                     color: theme.accent
                     font.pixelSize: 14
-                    onClicked: party.start()
+                    onClicked: { party.start(); party.setNowPlaying(root.nowPlaying || {}) }
                 }
                 Repeater {
                     model: party.active ? [] : party.parties

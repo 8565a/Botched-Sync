@@ -477,6 +477,9 @@ object Repo {
     /** Someone online has it, so it can be streamed the usual way. */
     fun canStream(key: String): Boolean = synchronized(lock) { songIndex.containsKey(key) && onlineHolders(key).isNotEmpty() }
 
+    /** Who online has this song in their shared music. */
+    fun holdersOf(key: String): List<String> = synchronized(lock) { onlineHolders(key) }
+
     fun nameOf(id: String): String = peers.value[id]?.name?.ifBlank { null } ?: "a friend"
 
     /** Where a listen-party song fetched from the host goes: the stream cache. */

@@ -41,6 +41,32 @@ ListenParty::ListenParty(FriendSync *friends, Player *player, QObject *parent)
 
     // Host: anything that changes what people hear goes out right away.
     connect(m_player, &Player::playingChanged, this, [this] { if (m_hosting) sendState(); });
+    // The song details the UI passes can arrive before the player has switched files (then the
+    // file fallback in setNowPlaying finds the song that just ended). When the file really
+    // changes and it's a song in the collection that isn't the one we're announcing, announce it.
+    connect(m_player, &Player::sourceChanged, this, [this] {
+        const QString src = QUrl(m_player->source()).toLocalFile();
+        if (src.isEmpty())
+            return;
+        QString nowPath = m_now.value(QStringLiteral("path")).toString();
+        if (nowPath.isEmpty())
+            nowPath = QUrl(m_now.value(QStringLiteral("url")).toString()).toLocalFile();
+        if (nowPath == src)
+            return;
+        const QVariantMap song = m_friends->songAt(src);
+        if (song.isEmpty())
+            return;   // not a song in the collection (a podcast, say): keep what the UI passed
+        m_now = song;
+        m_nowKey = song.value(QStringLiteral("key")).toString();
+        m_filledFor = m_player->source();
+        if (m_pathByKey.size() > 40)
+            m_pathByKey.clear();
+        m_pathByKey.insert(m_nowKey, src);
+        if (m_hosting) {
+            sendState();
+            sendOpen();
+        }
+    });
     connect(m_player, &Player::positionChanged, this, [this] {
         if (!m_hosting)
             return;
@@ -120,12 +146,24 @@ void ListenParty::start()
 void ListenParty::setNowPlaying(const QVariantMap &item)
 {
     m_now = item;
-    m_nowKey = item.isEmpty() ? QString()
-        : FriendSync::keyOf(item.value(QStringLiteral("artist")).toString(), item.value(QStringLiteral("album")).toString(),
-                            item.value(QStringLiteral("title")).toString());
-    QString path = item.value(QStringLiteral("path")).toString();
+    // Missing details (or nothing passed at all)? Take them from the song file that's playing.
+    if (m_now.value(QStringLiteral("title")).toString().isEmpty()) {
+        QString path = m_now.value(QStringLiteral("path")).toString();
+        if (path.isEmpty())
+            path = QUrl(m_now.value(QStringLiteral("url")).toString()).toLocalFile();
+        if (path.isEmpty())
+            path = QUrl(m_player->source()).toLocalFile();
+        const QVariantMap song = m_friends->songAt(path);
+        if (!song.isEmpty())
+            m_now = song;
+    }
+    const QVariantMap &item2 = m_now;
+    m_nowKey = item2.value(QStringLiteral("title")).toString().isEmpty() ? QString()
+        : FriendSync::keyOf(item2.value(QStringLiteral("artist")).toString(), item2.value(QStringLiteral("album")).toString(),
+                            item2.value(QStringLiteral("title")).toString());
+    QString path = item2.value(QStringLiteral("path")).toString();
     if (path.isEmpty())
-        path = QUrl(item.value(QStringLiteral("url")).toString()).toLocalFile();
+        path = QUrl(item2.value(QStringLiteral("url")).toString()).toLocalFile();
     if (!m_nowKey.isEmpty() && !path.isEmpty()) {
         if (m_pathByKey.size() > 40)
             m_pathByKey.clear();
@@ -141,6 +179,16 @@ void ListenParty::sendState(const QString &to)
 {
     if (!m_hosting)
         return;
+    if (m_nowKey.isEmpty() && !m_player->source().isEmpty() && m_filledFor != m_player->source()) {
+        // nothing was passed in for the song that's playing: work it out from the file (once per file)
+        m_filledFor = m_player->source();
+        const QVariantMap song = m_friends->songAt(QUrl(m_player->source()).toLocalFile());
+        if (!song.isEmpty()) {
+            m_now = song;
+            m_nowKey = song.value(QStringLiteral("key")).toString();
+            m_pathByKey.insert(m_nowKey, song.value(QStringLiteral("path")).toString());
+        }
+    }
     QJsonObject s;
     s.insert(QStringLiteral("t"), QStringLiteral("party-state"));
     s.insert(QStringLiteral("host"), m_friends->myId());
@@ -153,6 +201,8 @@ void ListenParty::sendState(const QString &to)
     s.insert(QStringLiteral("posMs"), m_player->position());
     s.insert(QStringLiteral("playing"), m_player->playing());
     m_friends->sendMessage(s, to);
+    qInfo("listen party: sent \"%s\" (%s) to %s", qPrintable(m_now.value(QStringLiteral("title")).toString()),
+          m_nowKey.isEmpty() ? "nothing playing" : "playing", qPrintable(to));
 }
 
 void ListenParty::sendOpen()
@@ -499,6 +549,8 @@ void ListenParty::onMessage(const QJsonObject &m)
             return;   // an older one that arrived late
         m_state = m;
         m_stateClock.restart();
+        qInfo("listen party: host is on \"%s\" by %s", qPrintable(m.value(QStringLiteral("title")).toString()),
+              qPrintable(m.value(QStringLiteral("artist")).toString()));
         m_watch.start();
         applyState();
     } else if (t == QLatin1String("party-want")) {

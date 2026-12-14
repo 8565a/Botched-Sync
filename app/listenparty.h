@@ -58,6 +58,9 @@ public:
     Q_INVOKABLE void leave();                       // guests leave; the host ends it
     // The host's app tells us what's playing (the QML nowPlaying item).
     Q_INVOKABLE void setNowPlaying(const QVariantMap &item);
+private:
+    QString m_filledFor;   // player source we last worked the song out for
+public:
 
 signals:
     void changed();
