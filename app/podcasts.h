@@ -9,6 +9,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
 #include <QPointer>
 #include <QQueue>

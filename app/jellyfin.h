@@ -5,6 +5,7 @@
 // License: GPL-3.0-or-later
 #pragma once
 
+#include <QNetworkReply>
 #include <QFile>
 #include <QJsonObject>
 #include <QNetworkRequest>
