@@ -88,8 +88,20 @@ export QML_SOURCES_PATHS="$HERE/qml"                  # finds the QML modules th
 export EXTRA_QT_MODULES="websockets"
 # Wayland as well as X11, when Qt's Wayland plugins are installed (apt install qt6-wayland)
 PLUGDIR="$("$QMAKE" -query QT_INSTALL_PLUGINS 2>/dev/null || true)"
+wayland_deps=()
 if [ -f "$PLUGDIR/platforms/libqwayland-egl.so" ]; then
     export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
+    # the Wayland platform plugin is no use without these (OpenGL buffers, window shells,
+    # title bars): without them Qt says "Available client buffer integrations: QList()"
+    for d in wayland-graphics-integration-client wayland-shell-integration wayland-decoration-client; do
+        if [ -d "$PLUGDIR/$d" ]; then
+            mkdir -p "$APPDIR/usr/plugins/$d"
+            cp -a "$PLUGDIR/$d/." "$APPDIR/usr/plugins/$d/"
+            for so in "$APPDIR/usr/plugins/$d"/*.so; do
+                [ -f "$so" ] && wayland_deps+=(--deploy-deps-only "$so")
+            done
+        fi
+    done
 else
     echo "(Qt's Wayland plugins aren't installed: the AppImage will use X11/XWayland. apt install qt6-wayland to include them.)"
 fi
@@ -99,7 +111,7 @@ export OUTPUT="$LDAI_OUTPUT"
 mkdir -p "$DIST"
 cd "$WORK"
 "$TOOLS/linuxdeploy-$ARCH.AppImage" --appdir "$APPDIR" \
-    --executable "$APPDIR/usr/bin/botched-sync" --executable "$APPDIR/usr/bin/zunecheck" "${extra[@]}" \
+    --executable "$APPDIR/usr/bin/botched-sync" --executable "$APPDIR/usr/bin/zunecheck" "${extra[@]}" "${wayland_deps[@]}" \
     --desktop-file "$APPDIR/usr/share/applications/botched-sync.desktop" \
     --icon-file "$APPDIR/usr/share/icons/hicolor/256x256/apps/botched-sync.png" \
     --plugin qt --output appimage

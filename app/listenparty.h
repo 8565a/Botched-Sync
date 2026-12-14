@@ -57,7 +57,9 @@ public:
     Q_INVOKABLE void join(const QString &hostId);
     Q_INVOKABLE void leave();                       // guests leave; the host ends it
     // The host's app tells us what's playing (the QML nowPlaying item).
-    Q_INVOKABLE void setNowPlaying(const QVariantMap &item);
+    // Takes a QVariant (not QVariantMap): some Qt 6 versions refuse to turn a JS object
+    // into a QVariantMap argument ("Passing incompatible arguments to C++ functions").
+    Q_INVOKABLE void setNowPlaying(const QVariant &item);
 private:
     QString m_filledFor;   // player source we last worked the song out for
 public:

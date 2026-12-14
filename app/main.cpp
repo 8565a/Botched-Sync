@@ -129,6 +129,12 @@ int main(int argc, char *argv[])
 {
     // Video is drawn by mpv with OpenGL, so Qt Quick must use OpenGL too.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    // From the AppImage: draw through X11 (XWayland on Wayland desktops) first. Qt's
+    // own Wayland OpenGL support depends on plugins and drivers that don't always line
+    // up with the system's, and without OpenGL the app can't start at all.
+    // Wayland is still the fallback when there's no X11. QT_QPA_PLATFORM overrides it.
+    if (qEnvironmentVariableIsSet("APPIMAGE") && !qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "xcb;wayland");
     QGuiApplication app(argc, argv);
     std::setlocale(LC_NUMERIC, "C");   // libmpv requires the C numeric locale
 #ifdef Q_OS_WIN

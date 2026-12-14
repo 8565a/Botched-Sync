@@ -1,6 +1,7 @@
 // Botched Sync — listen party (see listenparty.h).
 // License: GPL-3.0-or-later
 #include "listenparty.h"
+#include <QJSValue>
 
 #include "friendsync.h"
 #include "player.h"
@@ -143,8 +144,12 @@ void ListenParty::start()
     setStatus(QStringLiteral("hosting a listen party. Friends can join from their friends tab."));
 }
 
-void ListenParty::setNowPlaying(const QVariantMap &item)
+void ListenParty::setNowPlaying(const QVariant &value)
 {
+    QVariant v = value;
+    if (v.userType() == qMetaTypeId<QJSValue>())
+        v = v.value<QJSValue>().toVariant();
+    const QVariantMap item = v.toMap();
     m_now = item;
     // Missing details (or nothing passed at all)? Take them from the song file that's playing.
     if (m_now.value(QStringLiteral("title")).toString().isEmpty()) {
