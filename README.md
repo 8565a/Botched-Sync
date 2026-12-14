@@ -95,8 +95,57 @@ app are for the social features.
 
 ## Install the computer app (Linux)
 
-**What you need:** Ubuntu or Debian (or a relative such as Linux Mint or Pop!_OS),
-or Arch. The setup script installs everything else.
+### Recommended: the AppImage
+
+The AppImage is the whole app in one file. There's nothing to build, and it
+doesn't change your system, apart from the one-time Zune USB access it asks
+you about.
+
+**What you need:** a 64-bit Linux from 2024 or newer, such as Ubuntu 24.04,
+Linux Mint 22, Fedora 40, or current Arch. It's built on Ubuntu 24.04, so older
+systems may not run it. Use **Build from source** below for those.
+
+1. Open this repository's **Releases** page and download
+   `Botched_Sync-<version>-x86_64.AppImage` from the newest release.
+2. Make it runnable. In your file manager, right-click it → **Properties** →
+   turn on **Allow executing file as program**. Or in a terminal:
+
+   ```bash
+   chmod +x ~/Downloads/Botched_Sync-*-x86_64.AppImage
+   ```
+
+3. Double-click it, or run `~/Downloads/Botched_Sync-*-x86_64.AppImage`.
+4. The first time it opens, a short setup walks you through:
+   - **Zune access:** lets your account talk to the Zune over USB. It asks for
+     your password once. Unplug the Zune and plug it back in afterwards.
+   - **Folders:** where your music, videos, podcasts and audiobooks live.
+   - **Friend sync:** your name, picture, server, group code and password. You can skip it.
+   - **Movie and TV info:** your TheTVDB and TMDB keys. Optional.
+   - **Podcasts:** import an OPML file from another podcast app. Optional.
+   - **Jellyfin:** sign in. You can skip it.
+   - **Theme:** light or dark.
+
+   You can run it again any time from Settings → about.
+5. **Put it in your app menu:** Settings → about → **add to app launcher**. That
+   copies the AppImage into `~/Applications`, so it keeps working after you
+   delete the download, and adds Botched Sync to your app menu with its icon.
+
+The Zune sign-in key file (`~/.mtpz-data`) is downloaded by itself the first
+time the app starts.
+
+**If it doesn't open:** AppImages need FUSE 2. Install it with
+`sudo apt install libfuse2t64` on Ubuntu 24.04 and newer (`libfuse2` on older
+Debian-based systems), or `sudo pacman -S fuse2` on Arch.
+
+**Update:** download the newer AppImage from Releases and open it once. Then
+Settings → about → **add to app launcher** again, so your app menu opens the new
+one. Your settings, collection and Zune key are kept.
+
+### Build from source
+
+For other Linux systems, or if you want to change the code. **What you need:**
+Ubuntu or Debian (or a relative such as Linux Mint or Pop!_OS), or Arch. The
+setup script installs everything else.
 
 ```bash
 mkdir -p ~/zune && cd ~/zune
@@ -113,39 +162,30 @@ bash zunesync/setup.sh
 5. installs the Selawik font (a free stand-in for the Zune's Segoe UI) and Oswald;
 6. builds Botched Sync and adds it to your app menu.
 
-Then start **Botched Sync** from your app menu. The first time, a short setup
-walks you through:
+Then start **Botched Sync** from your app menu. The same first-time setup runs.
 
-- **Folders:** where your music, videos, podcasts and audiobooks live.
-- **Friend sync:** your name, picture, server, group code and password. You can skip it.
-- **Movie and TV info:** your TheTVDB and TMDB keys. Optional.
-- **Podcasts:** import an OPML file from another podcast app. Optional.
-- **Jellyfin:** sign in. You can skip it.
-- **Theme:** light or dark.
-
-You can run it again any time from Settings → about.
-
-### Update
+**Update a source build:**
 
 ```bash
 cd ~/zune/zunesync && git pull && bash setup.sh
 ```
 
-Your settings, collection and Zune key are kept.
+**Other packages you can make from the source:**
 
-### Other ways to install
-
-- **AppImage:** `bash packaging/make-appimage.sh` makes a single
-  `dist/Botched_Sync-<version>-x86_64.AppImage` that runs on most Linux systems.
-  Settings → about → "add to app launcher" puts it in your app menu. On some
-  Arch installs AppImages need the `fuse2` package.
+- **Your own AppImage:** `bash packaging/make-appimage.sh` makes
+  `dist/Botched_Sync-<version>-x86_64.AppImage`.
 - **.deb package:** `bash packaging/make-deb.sh` makes `dist/botched-sync_<version>_amd64.deb`.
   Install it with `sudo apt install ./dist/botched-sync_*.deb`. Use the `./`,
   or apt looks it up by name.
-- **From a download:** if someone gives you a `botched-sync-latest.tar.gz`, put
-  it in `~/Downloads` with `install.sh` and run `bash ~/Downloads/install.sh`.
 
 ### Uninstall
+
+**AppImage:** Settings → about → **remove from app launcher**, then delete the
+AppImage (`~/Applications/BotchedSync.AppImage` and any copy in Downloads).
+Your settings and app data stay in `~/.config/zunesync`, `~/.local/share/zunesync`
+and `~/.cache/zunesync` until you delete those folders too. Your music isn't touched.
+
+**Source build:**
 
 ```bash
 bash ~/zune/zunesync/uninstall.sh
@@ -163,9 +203,10 @@ so on) are listed at the top of `uninstall.sh`.
   run the first-time setup again (Settings → about). Its "Zune access" step
   sets up the USB rules for you.
 - **"Couldn't sign in to the Zune":** the key file `~/.mtpz-data` is missing.
-  Run `setup.sh` again.
-- **Something looks wrong after an update:** run `bash setup.sh` again. It's
-  always safe.
+  The app downloads it when it starts, so check that you're online and restart
+  it. On a source build, `bash setup.sh` gets it too.
+- **Something looks wrong after an update of a source build:** run
+  `bash setup.sh` again. It's always safe.
 
 ---
 
