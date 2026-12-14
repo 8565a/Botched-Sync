@@ -238,8 +238,57 @@ Then, in Botched Sync on each computer, go to **Settings → music → friend sy
 Everyone with the same server and group code is in the same group. The
 **squirt** and **requests** tabs show up once friend sync is set up.
 
-For a by-hand install, the server settings, and the optional **Matrix music
-request bot**, see [`server/README.md`](server/README.md).
+For a by-hand install and all the server settings, see
+[`server/README.md`](server/README.md).
+
+---
+
+## Set up the Matrix request bot (optional)
+
+If your group chats on [Matrix](https://matrix.org), the request bot lets
+people ask for albums and artists right from a chat room. It lives in an
+invite-only **Music Requests** room. It checks everyone's album lists on the
+relay, says who already has the album, or adds the album to the **requests**
+tab in Botched Sync. Later it posts in the room when someone adds the album.
+
+**In the room, people type:**
+
+| Command | What it does |
+| --- | --- |
+| `request <album>` | Ask for an album. Also `request <album> by <artist>` or `request <artist> - <album>` |
+| `artist <name>` | Ask for anything by an artist. The bot posts the artist's picture |
+| `+1 <number>` or `me too <number>` | Back someone else's request. More +1s move it up the list |
+| `-1 <number>` | Take your +1 back |
+
+**What you need:**
+
+- The relay, installed on the same server (see above).
+- A Synapse Matrix server, run with `docker compose` from `/opt/matrix`. If yours
+  is in another folder, put `MATRIX_DIR=/path/to/it` in front of the command below.
+- Your group code from Botched Sync (Settings → music → friend sync).
+
+**Install it:** on the server, from a copy of this repository:
+
+```bash
+sudo bash server/matrix-music-bot.sh
+```
+
+It asks for:
+
+1. your Matrix server's address, for example `https://matrix.example.com`;
+2. your own Matrix ID, for example `@you:example.com` (you become the room's admin);
+3. your group code.
+
+Then it makes a `@music` bot account and the **Music Requests** room. It runs
+the bot as the `music-bot` service, which starts again by itself after a reboot.
+It's safe to run again, for example to update the bot.
+
+**Get your friends in the room:** each person puts their own Matrix ID in
+Botched Sync under Settings → music → friend sync. The bot then invites
+everyone in the friend group to the room by itself.
+
+**Check it:** `systemctl status music-bot` should say "active (running)", and
+`journalctl -u music-bot -f` shows what it's doing.
 
 ---
 
