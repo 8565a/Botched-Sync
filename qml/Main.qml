@@ -1,7 +1,6 @@
 // zunesync main window: Zune-style pivots on top, content in the middle,
 // device and playback bar along the bottom.
 import QtQuick
-import QtQuick.Dialogs
 
 Window {
     id: root
@@ -9,7 +8,7 @@ Window {
     height: 800
     minimumWidth: 1000
     minimumHeight: 640
-    visible: true
+    visible: !background.startHidden   // started at login with --background: just the tray icon
     title: nowPlaying && nowPlaying.title ? nowPlaying.title + " - Botched Sync" : "Botched Sync"
     color: theme.bg
 
@@ -1053,18 +1052,10 @@ Window {
     Component { id: liveDialog; LiveDialog {} }
     Component { id: genreDialog; GenreDialog {} }
     // Album art from a file (right-click an album > Find album art > choose an image file).
-    FileDialog {
-        id: coverFileDialog
-        property string forArtist: ""
-        property string forAlbum: ""
-        title: "choose a cover image"
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)", "All files (*)"]
-        onAccepted: artFinder.applyFile(forArtist, forAlbum, selectedFile)
-    }
+    // The desktop's own file chooser, opened from C++ (QML's FileDialog didn't open in the AppImage).
     function chooseCoverFile(artist, album) {
-        coverFileDialog.forArtist = artist
-        coverFileDialog.forAlbum = album
-        coverFileDialog.open()
+        const path = background.pickFile("choose a cover image", "Images (*.jpg *.jpeg *.png *.webp *.bmp);;All files (*)")
+        if (path !== "") artFinder.applyFile(artist, album, library.urlFromPath(path))
     }
     Component { id: tagFixDialog; TagFixDialog {} }
 
@@ -1076,8 +1067,39 @@ Window {
                 if (episodes[i].id === forItemId) { root.videoQueue = episodes; root.videoIndex = i; break }
         }
     }
-    // Save the spot of a video that's still playing when the app closes.
-    onClosing: { videoView.finish(); flushBookTime() }
+    // Closing the window: keep running in the background (friend sync, podcasts, the Zune)
+    // unless that's turned off in settings > about. Quit for real from the tray icon.
+    onClosing: (close) => {
+        if (background.keepRunning) {
+            close.accepted = false
+            if (root.videoItem) videoView.close()   // a video stops (music can keep playing)
+            root.hide()
+            background.noteStillRunning()
+            return
+        }
+        root.quitApp()
+    }
+    // Save the spot of a video that's still playing, then quit.
+    function quitApp() {
+        videoView.finish()
+        flushBookTime()
+        Qt.quit()
+    }
+    function bringBack() {
+        if (root.visibility === Window.Hidden || !root.visible) root.show()
+        if (root.visibility === Window.Minimized) root.showNormal()
+        root.raise()
+        root.requestActivate()
+    }
+    Connections {
+        target: background
+        function onShowRequested() { root.bringBack() }
+        function onQuitRequested() { root.quitApp() }
+    }
+    // What's happening, for the tray icon's tooltip.
+    readonly property string backgroundStatus: device.busy ? device.status
+        : friends.status.indexOf("getting") === 0 || friends.status.indexOf("sending") === 0 ? friends.status : ""
+    onBackgroundStatusChanged: background.setStatus(backgroundStatus)
 
     Connections {
         target: library

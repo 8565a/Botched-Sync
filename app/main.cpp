@@ -10,6 +10,7 @@
 #include "friendsync.h"
 #include "listenparty.h"
 #include "watchparty.h"
+#include "background.h"
 #include "zuneprep.h"
 #include "playstats.h"
 #include "updater.h"
@@ -27,6 +28,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -137,7 +139,12 @@ int main(int argc, char *argv[])
     // Wayland is still the fallback when there's no X11. QT_QPA_PLATFORM overrides it.
     if (qEnvironmentVariableIsSet("APPIMAGE") && !qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "xcb;wayland");
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);   // QApplication (not QGuiApplication): the tray icon needs it
+    // Already running (in the background)? Bring that one back instead of starting another.
+    const bool startHidden = app.arguments().contains(QStringLiteral("--background"));
+    if (Background::handOffToRunning())
+        return 0;
+    QGuiApplication::setQuitOnLastWindowClosed(false);   // closing the window keeps it running (see Main.qml)
     std::setlocale(LC_NUMERIC, "C");   // libmpv requires the C numeric locale
 #ifdef Q_OS_WIN
     prepareLibzuneOnWindows();
@@ -160,6 +167,8 @@ int main(int argc, char *argv[])
     FriendSync friendSync(&library);
     ListenParty party(&friendSync, &player);   // listening together
     WatchParty watchParty(&friendSync, &jellyfin);   // watching together (Jellyfin)
+    Background background(startHidden);        // tray icon, keeps running when the window is closed
+    background.listen();
     ZunePrep zunePrep(&library);               // audiobooks made Zune-ready ahead of time
     PlayStats playStats;                       // what you listened to and watched, for "your year"
     Updater updater;                           // the AppImage updates itself from GitHub Releases
@@ -179,6 +188,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("friends"), &friendSync);
     engine.rootContext()->setContextProperty(QStringLiteral("party"), &party);
     engine.rootContext()->setContextProperty(QStringLiteral("watchParty"), &watchParty);
+    engine.rootContext()->setContextProperty(QStringLiteral("background"), &background);
     engine.rootContext()->setContextProperty(QStringLiteral("zunePrep"), &zunePrep);
     engine.rootContext()->setContextProperty(QStringLiteral("playStats"), &playStats);
     engine.rootContext()->setContextProperty(QStringLiteral("updater"), &updater);

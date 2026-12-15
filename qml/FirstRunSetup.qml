@@ -3,7 +3,6 @@
 // podcast import, Jellyfin (skippable), and light or dark. Shown until it's
 // finished once (library.setupDone); settings > about can run it again.
 import QtQuick
-import QtQuick.Dialogs
 
 Rectangle {
     id: setup
@@ -78,34 +77,23 @@ Rectangle {
         return true
     }
 
+    // File and folder choosers come from C++ (QML's dialogs didn't open in the AppImage).
     function browse(box, what) {
-        folderDialog.box = box
-        folderDialog.title = "choose your " + what + " folder"
-        folderDialog.currentFolder = library.urlFromPath(box.text)
-        folderDialog.open()
+        const path = background.pickFolder("choose your " + what + " folder", box.text)
+        if (path !== "") box.text = path
     }
-
-    FolderDialog {
-        id: folderDialog
-        property var box: null
-        onAccepted: if (box) box.text = library.pathFromUrl(selectedFolder)
+    function choosePicture() {
+        const path = background.pickFile("choose your picture", "Images (*.jpg *.jpeg *.png *.webp *.bmp)")
+        if (path !== "" && !friends.setMyPicture(library.urlFromPath(path)))
+            setup.note = "The app couldn't read that file as a picture."
     }
-    FileDialog {
-        id: pictureDialog
-        title: "choose your picture"
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)"]
-        onAccepted: if (!friends.setMyPicture(selectedFile)) setup.note = "The app couldn't read that file as a picture."
-    }
-    FileDialog {
-        id: opmlDialog
-        title: "import a podcast list"
-        nameFilters: ["Podcast lists (*.opml *.xml *.txt)", "All files (*)"]
-        onAccepted: {
-            var n = podcasts.importOpml(selectedFile)
-            setup.note = n < 0 ? "The app couldn't open that file."
-                       : n === 0 ? "That list has no podcasts you aren't already subscribed to."
-                       : "Adding " + n + (n === 1 ? " podcast" : " podcasts") + ". The newest three episodes of each will download."
-        }
+    function importPodcastList() {
+        const path = background.pickFile("import a podcast list", "Podcast lists (*.opml *.xml *.txt);;All files (*)")
+        if (path === "") return
+        var n = podcasts.importOpml(library.urlFromPath(path))
+        setup.note = n < 0 ? "The app couldn't open that file."
+                   : n === 0 ? "That list has no podcasts you aren't already subscribed to."
+                   : "Adding " + n + (n === 1 ? " podcast" : " podcasts") + ". The newest three episodes of each will download."
     }
 
     MouseArea { anchors.fill: parent }   // nothing behind gets clicks while setting up
@@ -302,7 +290,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: friends.myPicture === "" ? "choose your picture" : "change picture"
                         font.pixelSize: 15
-                        onClicked: pictureDialog.open()
+                        onClicked: setup.choosePicture()
                     }
                 }
                 EditField { id: nameField; width: 420; label: "your name (what friends see)"; text: friends.myName }
@@ -368,7 +356,7 @@ Rectangle {
                     text: "import a podcast list"
                     color: theme.accent
                     font.pixelSize: 17
-                    onClicked: opmlDialog.open()
+                    onClicked: setup.importPodcastList()
                 }
             }
 

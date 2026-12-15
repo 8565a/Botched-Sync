@@ -19,7 +19,7 @@ if(WIN32 AND NOT EXISTS "${LIBZUNE_DIR}/src/device.c")
     message(FATAL_ERROR "libzune's sources not found in ${LIBZUNE_DIR}. Clone https://github.com/badgeromen/libzune there.")
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick Concurrent Network OpenGL WebSockets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Concurrent Network OpenGL WebSockets)
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 pkg_check_modules(ZUNEDEPS REQUIRED IMPORTED_TARGET
@@ -87,6 +87,7 @@ qt_add_executable(zunesync
     app/friendsync.h app/friendsync.cpp app/qrcode.h
     app/listenparty.h app/listenparty.cpp
     app/watchparty.h app/watchparty.cpp
+    app/background.h app/background.cpp
     app/zuneprep.h app/zuneprep.cpp
     app/playstats.h app/playstats.cpp
     app/updater.h app/updater.cpp
@@ -156,7 +157,7 @@ endif()
 target_compile_definitions(zunesync PRIVATE BOTCHED_BUILD_TIME="${BOTCHED_BUILD_TIME}" BOTCHED_COMMIT="${BOTCHED_COMMIT}")
 
 target_link_libraries(zunesync PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Network Qt6::OpenGL Qt6::WebSockets
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Network Qt6::OpenGL Qt6::WebSockets
     PkgConfig::TAGLIB PkgConfig::MPV PkgConfig::CRYPTO libzune)
 if(WIN32)
     # A normal window app (no console), named BotchedSync.exe, with its icon,

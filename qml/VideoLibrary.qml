@@ -3,7 +3,6 @@
 // its page (season tabs, episodes with a picture from each). Right-click to
 // delete a movie, an episode or a whole show; files go to the trash.
 import QtQuick
-import QtQuick.Dialogs
 
 Item {
     id: vl
@@ -56,19 +55,12 @@ Item {
     // Covers chosen by hand
     property string coverKind: ""
     property string coverName: ""
-    FileDialog {
-        id: coverDialog
-        title: "choose a cover image"
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)"]
-        onAccepted: {
-            if (!library.setPosterFromFile(vl.coverKind, vl.coverName, selectedFile))
-                root.showMessage("couldn't use that image", "The app couldn't read that file as a picture.")
-        }
-    }
     function chooseCover(kind, name) {
         coverKind = kind
         coverName = name
-        coverDialog.open()
+        const path = background.pickFile("choose a cover image", "Images (*.jpg *.jpeg *.png *.webp *.bmp)")
+        if (path !== "" && !library.setPosterFromFile(kind, name, library.urlFromPath(path)))
+            root.showMessage("couldn't use that image", "The app couldn't read that file as a picture.")
     }
     function coverMenu(kind, name) {
         return [

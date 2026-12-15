@@ -1,7 +1,6 @@
 // settings, in categories: collection (folders), zune, music (album art, Smart DJ),
 // videos (cover keys), jellyfin, appearance, about.
 import QtQuick
-import QtQuick.Dialogs
 
 Item {
     id: settings
@@ -19,51 +18,37 @@ Item {
         library.rescan()
     }
 
+    // File and folder choosers come from C++ (background.pick…): QML's FileDialog and
+    // FolderDialog didn't open in the AppImage.
     function browseFor(kind, currentPath) {
         pickingFor = kind
-        folderDialog.currentFolder = library.urlFromPath(currentPath)
-        folderDialog.open()
-    }
-
-    FolderDialog {
-        id: folderDialog
-        title: "choose your " + settings.pickingFor + " folder"
-        onAccepted: {
-            var path = library.pathFromUrl(selectedFolder)
-            if (settings.pickingFor === "music") musicField.text = path
-            else if (settings.pickingFor === "videos") videoField.text = path
-            else if (settings.pickingFor === "podcasts") podcastField.text = path
-            else if (settings.pickingFor === "audiobooks") audiobookField.text = path
-            settings.applyFolders()
-        }
+        const path = background.pickFolder("choose your " + kind + " folder", currentPath)
+        if (path === "") return
+        if (kind === "music") musicField.text = path
+        else if (kind === "videos") videoField.text = path
+        else if (kind === "podcasts") podcastField.text = path
+        else if (kind === "audiobooks") audiobookField.text = path
+        settings.applyFolders()
     }
 
     // ---- podcast lists (OPML) from / for other podcast apps ----
-    FileDialog {
-        id: importDialog
-        title: "import a podcast list"
-        nameFilters: ["Podcast lists (*.opml *.xml *.txt)", "All files (*)"]
-        onAccepted: {
-            var n = podcasts.importOpml(selectedFile)
-            if (n < 0)
-                root.showMessage("couldn't read that file", "The app couldn't open that file.")
-            else if (n === 0)
-                root.showMessage("nothing new to add", "That list has no podcasts you aren't already subscribed to.")
-        }
+    function importPodcastList() {
+        const path = background.pickFile("import a podcast list", "Podcast lists (*.opml *.xml *.txt);;All files (*)")
+        if (path === "") return
+        var n = podcasts.importOpml(library.urlFromPath(path))
+        if (n < 0)
+            root.showMessage("couldn't read that file", "The app couldn't open that file.")
+        else if (n === 0)
+            root.showMessage("nothing new to add", "That list has no podcasts you aren't already subscribed to.")
     }
-    FileDialog {
-        id: exportDialog
-        title: "export your podcast list"
-        fileMode: FileDialog.SaveFile
-        defaultSuffix: "opml"
-        nameFilters: ["Podcast list (*.opml)"]
-        currentFolder: library.urlFromPath(library.podcastFolder)
-        onAccepted: {
-            if (podcasts.exportOpml(selectedFile))
-                root.showMessage("podcast list saved", "Open it in any podcast app to bring your shows along.")
-            else
-                root.showMessage("couldn't save the list", "The app couldn't write to that place.")
-        }
+    function exportPodcastList() {
+        const path = background.saveFile("export your podcast list", "Podcast list (*.opml)",
+                                         library.podcastFolder + "/podcasts.opml", "opml")
+        if (path === "") return
+        if (podcasts.exportOpml(library.urlFromPath(path)))
+            root.showMessage("podcast list saved", "Open it in any podcast app to bring your shows along.")
+        else
+            root.showMessage("couldn't save the list", "The app couldn't write to that place.")
     }
     Connections {
         target: podcasts
@@ -75,12 +60,10 @@ Item {
         }
     }
 
-    FileDialog {
-        id: pictureDialog
-        title: "choose your picture"
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)"]
-        onAccepted: if (!friends.setMyPicture(selectedFile))
-                        root.showMessage("couldn't use that image", "The app couldn't read that file as a picture.")
+    function chooseMyPicture() {
+        const path = background.pickFile("choose your picture", "Images (*.jpg *.jpeg *.png *.webp *.bmp)")
+        if (path !== "" && !friends.setMyPicture(library.urlFromPath(path)))
+            root.showMessage("couldn't use that image", "The app couldn't read that file as a picture.")
     }
 
     // Categories down the left, like the Zune software's settings.
@@ -489,7 +472,7 @@ Item {
                         }
                         Row {
                             spacing: 18
-                            LinkText { text: "choose picture"; onClicked: pictureDialog.open() }
+                            LinkText { text: "choose picture"; onClicked: settings.chooseMyPicture() }
                             LinkText { visible: friends.myPicture !== ""; text: "remove picture"; onClicked: friends.clearMyPicture() }
                         }
                     }
@@ -702,13 +685,13 @@ Item {
                         text: "import list"
                         color: theme.accent
                         font.pixelSize: 16
-                        onClicked: importDialog.open()
+                        onClicked: settings.importPodcastList()
                     }
                     LinkText {
                         visible: podcasts.revision >= 0 && podcasts.shows().length > 0
                         text: "export list"
                         font.pixelSize: 16
-                        onClicked: exportDialog.open()
+                        onClicked: settings.exportPodcastList()
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
@@ -994,6 +977,35 @@ Item {
                             onClicked: updater.restart()
                         }
                     }
+                }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "RUNNING IN THE BACKGROUND" }
+                Pivot {
+                    items: ["keep running when closed", "quit when closed"]
+                    current: background.keepRunning ? "keep running when closed" : "quit when closed"
+                    size: 16
+                    weight: Font.Normal
+                    onPicked: (name) => background.keepRunning = name === "keep running when closed"
+                }
+                Pivot {
+                    items: ["start when I log in", "don't"]
+                    current: background.startAtLogin ? "start when I log in" : "don't"
+                    size: 16
+                    weight: Font.Normal
+                    onPicked: (name) => background.startAtLogin = name === "start when I log in"
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Kept running, closing the window leaves Botched Sync going, so friend sync, podcast downloads "
+                          + "and your Zune stay up to date. "
+                          + (background.trayAvailable
+                             ? "Its icon in the top bar or tray opens it again; right-click the icon and choose Quit to stop it. "
+                             : "Your desktop has no tray icons, so open Botched Sync from the app launcher to bring the window back "
+                               + "(on Ubuntu the icons show; on plain GNOME add the AppIndicator extension). ")
+                          + "Starting at login opens it in the background, without the window."
+                    color: theme.dim
+                    font.pixelSize: 13
                 }
                 Item { width: 1; height: 4 }
                 ColumnHeader { text: "APP LAUNCHER" }
