@@ -1,16 +1,32 @@
 # Builds the Windows installer (BotchedSync-Setup-<version>.exe) on GitHub's
-# Windows machines. Not run on every push (Linux comes first);
-# run it from the Actions tab ("Run workflow") or by pushing a v* tag. The installer is under the run's Artifacts; pushing a tag
-# like v0.3.0 also attaches it to a GitHub release.
+# Windows machines:
+#   - by itself on every push to main that changes the app: that build goes to the
+#     "windows-latest" release, which installed copies update themselves from
+#     (Settings > about > updates)
+#   - from the Actions tab ("Run workflow"), or by pushing a v* tag, which also
+#     attaches it to that tag's release
+# The installer is also under each run's Artifacts.
 name: Windows build
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths:
+      - 'app/**'
+      - 'qml/**'
+      - 'assets/**'
+      - 'CMakeLists.txt'
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
   workflow_dispatch:
 
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
-  contents: write   # for attaching the installer to a release on tags
+  contents: write   # for the windows-latest release, and attaching the installer to tag releases
 
 jobs:
   windows:
@@ -72,3 +88,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: zunesync/dist/BotchedSync-Setup-*.exe
+
+      - name: Put it in the windows-latest release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: windows-latest
+        working-directory: zunesync
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+              --title "Botched Sync for Windows (latest build)" \
+              --notes "Botched Sync for Windows 10 and 11 (64-bit). Download BotchedSync-Setup and run it. Windows may warn that it's from an unknown publisher (it isn't signed): choose More info, then Run anyway. Installed copies keep themselves up to date from this page."
+          fi
+          # its label is the commit it was built from, which installed copies compare against their own
+          for f in dist/BotchedSync-Setup-*.exe; do gh release upload "$TAG" "$f#$GITHUB_SHA" --clobber; done
+          # keep only this build's installer (version names change)
+          for old in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
+            [ -e "dist/$old" ] || gh release delete-asset "$TAG" "$old" --yes
+          done

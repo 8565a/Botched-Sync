@@ -2,7 +2,9 @@
 // a little after starting (and every 6 hours) it looks for a newer
 // Botched_Sync-*-x86_64.AppImage, downloads it in the background and swaps it in
 // place of the running file. The new version starts the next time the app opens.
-// Only for the AppImage; a copy built from source updates with git pull + setup.sh.
+// Also the Mac app (swaps in the new Botched Sync.app) and the installed Windows app
+// (downloads the new installer; "restart now" runs it). A copy built from source
+// updates with git pull + setup.sh.
 // License: GPL-3.0-or-later
 #pragma once
 

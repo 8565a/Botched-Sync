@@ -17,6 +17,11 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 #ifndef BOTCHED_BUILD_TIME
 #define BOTCHED_BUILD_TIME ""
 #endif
@@ -42,12 +47,20 @@ QString macBundle()
 #endif
     return QString();
 }
-// The download that fits this copy: the AppImage on Linux, the Mac zip for this chip.
+// Windows: where a downloaded installer waits until "restart now".
+QString windowsInstaller()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/BotchedSync-Setup-update.exe");
+}
+// The download that fits this copy: the AppImage on Linux, the Mac zip for this chip,
+// the installer on Windows.
 bool fitsThisCopy(const QString &assetName)
 {
 #ifdef Q_OS_MACOS
     const QString arch = QSysInfo::currentCpuArchitecture() == QLatin1String("arm64") ? QStringLiteral("arm64") : QStringLiteral("x86_64");
     return assetName.endsWith(QStringLiteral("-macOS-%1.zip").arg(arch));
+#elif defined(Q_OS_WIN)
+    return assetName.startsWith(QLatin1String("BotchedSync-Setup-")) && assetName.endsWith(QLatin1String(".exe"));
 #else
     return assetName.endsWith(QLatin1String("-x86_64.AppImage"));
 #endif
@@ -80,6 +93,10 @@ bool Updater::available() const
 #ifdef Q_OS_MACOS
     const QString b = macBundle();
     return !b.isEmpty() && QFileInfo(QFileInfo(b).absolutePath()).isWritable();
+#elif defined(Q_OS_WIN)
+    // Installed with the installer (it leaves Uninstall.exe next to the app),
+    // not a copy run from a build folder.
+    return QFileInfo::exists(QCoreApplication::applicationDirPath() + QStringLiteral("/Uninstall.exe"));
 #else
     return !appImage().isEmpty() && QFileInfo(appImage()).isFile();
 #endif
@@ -184,6 +201,9 @@ void Updater::download(const QString &url, const QString &name, const QDateTime 
 #ifdef Q_OS_MACOS
     const QString target = macBundle();
     const QString part = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/botched-sync-update.zip");
+#elif defined(Q_OS_WIN)
+    const QString target = windowsInstaller();
+    const QString part = target + QStringLiteral(".part");
 #else
     const QString target = appImage();
     const QString part = target + QStringLiteral(".update");
@@ -244,6 +264,14 @@ void Updater::download(const QString &url, const QString &name, const QDateTime 
         }
         QDir(old).removeRecursively();
         QDir(unpack).removeRecursively();
+#elif defined(Q_OS_WIN)
+        // The installer runs when "restart now" is clicked (it needs this copy closed).
+        QFile::remove(target);
+        if (!QFile::rename(part, target)) {
+            QFile::remove(part);
+            set(QStringLiteral("problem"), QStringLiteral("couldn't save the update in %1").arg(QFileInfo(target).absolutePath()));
+            return;
+        }
 #else
         QFile::setPermissions(part, QFile::permissions(target) | QFileDevice::ExeOwner | QFileDevice::ExeUser
                                         | QFileDevice::ExeGroup | QFileDevice::ExeOther);
@@ -259,7 +287,11 @@ void Updater::download(const QString &url, const QString &name, const QDateTime 
         if (!m_newCommit.isEmpty())
             QSettings().setValue(QStringLiteral("update/commit"), m_newCommit);
         m_progress = 1;
+#ifdef Q_OS_WIN
+        set(QStringLiteral("ready"), QStringLiteral("%1 is downloaded: click \"restart now\" to install it").arg(name));
+#else
         set(QStringLiteral("ready"), QStringLiteral("updated to %1: it starts the next time you open Botched Sync").arg(name));
+#endif
     });
 }
 
@@ -271,6 +303,15 @@ void Updater::restart()
     // copy would just hand over to it (one copy at a time) and close.
 #ifdef Q_OS_MACOS
     QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("sleep 3; exec /usr/bin/open -n \"$0\""), macBundle()});
+#elif defined(Q_OS_WIN)
+    // Run the downloaded installer (Windows asks for permission, as it did the first
+    // time); it installs over this copy, and its last page can start the new one.
+    const std::wstring exe = QDir::toNativeSeparators(windowsInstaller()).toStdWString();
+    const HINSTANCE r = ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(r) <= 32) {
+        set(QStringLiteral("problem"), QStringLiteral("couldn't start the installer (%1)").arg(windowsInstaller()));
+        return;
+    }
 #else
     QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("sleep 3; exec \"$0\""), appImage()});
 #endif
