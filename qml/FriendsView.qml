@@ -7,7 +7,10 @@ Item {
     id: fv
     readonly property int rev: friends.revision
     property string selId: ""
-    property string selAlbum: "missing"   // album key, "" = all songs, "missing" = songs you don't have
+    // Their music, laid out like your music tab: ARTIST | ALBUM covers | SONG.
+    property bool onlyMissing: true       // just what you don't have
+    property string selArtist: ""         // "" = all
+    property string selAlbum: ""          // album key, "" = none picked
     property string what: "music"         // music | audiobooks
 
     readonly property var people: rev >= 0 ? friends.friends() : []
@@ -16,7 +19,50 @@ Item {
         return null
     }
     readonly property var albums: rev >= 0 && selId !== "" ? friends.friendAlbums(selId) : []
-    readonly property var songs: rev >= 0 && selId !== "" && what === "music" ? friends.friendSongs(selId, selAlbum) : []
+    readonly property var shownAlbums: albums.filter(function(a) {
+        return (!onlyMissing || a.have < a.songs) && (selArtist === "" || a.artist === selArtist)
+    }).map(function(a) { return Object.assign({}, a, { title: a.album || "Unknown Album" }) })
+    readonly property var artistNames: {
+        var seen = {}, out = []
+        albums.forEach(function(a) {
+            if (onlyMissing && a.have >= a.songs) return
+            if (!seen[a.artist]) { seen[a.artist] = true; out.push(a.artist) }
+        })
+        return out.sort(function(x, y) { return x.toLowerCase() < y.toLowerCase() ? -1 : 1 })
+    }
+    readonly property var pickedAlbum: {
+        for (var i = 0; i < shownAlbums.length; i++) if (shownAlbums[i].key === selAlbum) return shownAlbums[i]
+        return null
+    }
+    readonly property var songs: {
+        if (rev < 0 || selId === "" || what !== "music") return []
+        var list
+        if (pickedAlbum) list = friends.friendSongs(selId, selAlbum)
+        else if (selArtist === "") list = friends.friendSongs(selId, onlyMissing ? "missing" : "")
+        else {
+            list = []
+            shownAlbums.forEach(function(a) { list = list.concat(friends.friendSongs(selId, a.key)) })
+        }
+        return onlyMissing ? list.filter(function(s) { return !s.have }) : list
+    }
+    function coverFor(a) { return friends.coverRev >= 0 ? friends.albumCover(fv.selId, a.key) : "" }
+    function songMenu(picked, x, y) {
+        var keys = picked.filter(function(s) { return !s.have }).map(function(s) { return s.key })
+        if (keys.length === 0) return
+        root.showMenu([
+            { text: keys.length === 1 ? "Squirt from " + fv.friendName : "Squirt " + keys.length + " songs from " + fv.friendName,
+              action: function() { friends.pickSongs(fv.selId, keys, true) } },
+            { text: keys.length === 1 ? "Don't squirt this song" : "Don't squirt these",
+              action: function() { friends.pickSongs(fv.selId, keys, false) } }
+        ], x, y)
+    }
+    function albumMenu(a, x, y) {
+        const key = a.key
+        root.showMenu([
+            { text: "Squirt from " + fv.friendName, action: function() { friends.pickAlbums(fv.selId, [key], true) } },
+            { text: "Don't squirt this album", action: function() { friends.pickAlbums(fv.selId, [key], false) } }
+        ], x, y)
+    }
     // Search their whole library: title, artist or album with every word typed.
     readonly property bool searching: what === "music" && friendSearch.words.length > 0
     readonly property var found: rev >= 0 && selId !== "" && searching
@@ -36,7 +82,8 @@ Item {
     })
 
     onPeopleChanged: if (selId === "" && people.length > 0) selId = people[0].id
-    onSelIdChanged: { selAlbum = "missing"; friendSearch.clear() }
+    onSelIdChanged: { selArtist = ""; selAlbum = ""; friendSearch.clear() }
+    onOnlyMissingChanged: { selArtist = ""; selAlbum = "" }
 
     readonly property string friendName: person ? person.name : "friend"
     function n(x) { return Number(x).toLocaleString(Qt.locale(), "f", 0) }
@@ -331,82 +378,74 @@ Item {
                 }
             }
 
-            // albums (tick the ones you want in "only what I pick")
-            Item {
-                id: albumCol
-                visible: fv.what === "music"
-                anchors { top: head.bottom; topMargin: 18; left: parent.left; bottom: parent.bottom }
-                width: 300
-                ColumnHeader { id: albumHdr; width: parent.width; text: "ALBUM" }
-                ListView {
-                    id: albumList
-                    anchors { top: albumHdr.bottom; topMargin: 6; left: parent.left; right: parent.right; bottom: parent.bottom }
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    model: [{ key: "missing", artist: "", album: "songs you don't have", songs: fv.person ? fv.person.missing : 0, have: 0, picked: false },
-                            { key: "", artist: "", album: "all songs", songs: fv.person ? fv.person.songs : 0, have: 0, picked: false }].concat(fv.albums)
-                    delegate: Rectangle {
-                        id: al
-                        required property var modelData
-                        required property int index
-                        readonly property bool special: modelData.key === "" || modelData.key === "missing"
-                        readonly property bool complete: !special && modelData.have >= modelData.songs
-                        width: albumList.width
-                        height: 40
-                        color: fv.selAlbum === modelData.key ? theme.faint : alArea.containsMouse ? theme.hover : "transparent"
-                        Text {   // pick box
-                            id: tick
-                            x: 4
-                            width: 22
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: !al.special && fv.person !== null && fv.person.mode !== "off"
-                            text: al.complete ? "✓" : al.modelData.picked ? "☑" : "☐"
-                            color: al.complete ? theme.dim : al.modelData.picked ? theme.accent : theme.dim
-                            font.pixelSize: 17
-                            MouseArea {
-                                anchors { fill: parent; margins: -4 }
-                                enabled: !al.complete
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: friends.pickAlbums(fv.selId, [al.modelData.key], !al.modelData.picked)
-                            }
-                        }
-                        Column {
-                            anchors { left: tick.visible ? tick.right : parent.left; leftMargin: tick.visible ? 6 : 8; right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                            Text {
-                                width: parent.width
-                                elide: Text.ElideRight
-                                text: al.modelData.album || "Unknown Album"
-                                color: fv.selAlbum === al.modelData.key ? theme.accent : theme.text
-                                font.pixelSize: 14
-                            }
-                            Text {
-                                width: parent.width
-                                elide: Text.ElideRight
-                                visible: !al.special || al.modelData.key === "missing"
-                                text: al.modelData.key === "missing" ? fv.n(al.modelData.songs) + " songs" : al.modelData.artist + "  ·  " + (al.complete ? "you have it" : al.modelData.have > 0
-                                      ? al.modelData.have + " of " + al.modelData.songs + " songs" : al.modelData.songs + " songs")
-                                color: theme.dim
-                                font.pixelSize: 11
-                            }
-                        }
-                        MouseArea {
-                            id: alArea
-                            anchors { fill: parent; leftMargin: tick.visible ? 30 : 0 }
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            onClicked: (mouse) => {
-                                fv.selAlbum = al.modelData.key
-                                if (mouse.button === Qt.RightButton && !al.special) {
-                                    var p = al.mapToItem(null, mouse.x, mouse.y)
-                                    var key = al.modelData.key
-                                    root.showMenu([
-                                        { text: "Squirt from " + fv.friendName, action: function() { friends.pickAlbums(fv.selId, [key], true) } },
-                                        { text: "Don't squirt this album", action: function() { friends.pickAlbums(fv.selId, [key], false) } }
-                                    ], p.x, p.y)
-                                }
-                            }
-                        }
+            // their music: everything, or just what you don't have
+            Pivot {
+                id: missingPivot
+                visible: fv.what === "music" && !fv.searching
+                anchors { top: head.bottom; topMargin: 14; left: parent.left }
+                items: ["songs you don't have", "everything"]
+                current: fv.onlyMissing ? "songs you don't have" : "everything"
+                size: 15
+                weight: Font.Normal
+                onPicked: (name) => fv.onlyMissing = name === "songs you don't have"
+            }
+            Row {
+                id: friendMusic
+                visible: fv.what === "music" && !fv.searching
+                anchors { top: missingPivot.bottom; topMargin: 12; left: parent.left; right: parent.right; bottom: parent.bottom }
+                spacing: 28
+                NameList {
+                    id: friendArtists
+                    width: 200
+                    height: parent.height
+                    label: "ARTIST"
+                    entries: fv.artistNames
+                    current: fv.selArtist
+                    allText: "all"
+                    onPicked: (name) => { fv.selArtist = name; fv.selAlbum = "" }
+                }
+                AlbumGrid {
+                    id: friendAlbums
+                    width: Math.max(170, (parent.width - friendArtists.width - 56) * 0.45)
+                    height: parent.height
+                    albums: fv.shownAlbums
+                    artFor: fv.coverFor
+                    selectedArtist: fv.pickedAlbum ? fv.pickedAlbum.artist : ""
+                    selectedAlbum: fv.pickedAlbum ? fv.pickedAlbum.title : ""
+                    emptyText: fv.person && fv.person.songs === 0 ? "no song list from them yet"
+                             : fv.onlyMissing ? "you have every album they have" : "no albums"
+                    autoFocus: false
+                    onPicked: (a) => fv.selAlbum = (fv.selAlbum === a.key ? "" : a.key)
+                    onActivated: (a) => friends.pickAlbums(fv.selId, [a.key], true)
+                    onContextMenu: (a, x, y) => { fv.selAlbum = a.key; fv.albumMenu(a, x, y) }
+                }
+                Item {
+                    width: parent.width - friendArtists.width - friendAlbums.width - 56
+                    height: parent.height
+                    Text {
+                        id: albumNote
+                        width: parent.width
+                        visible: fv.pickedAlbum !== null
+                        elide: Text.ElideRight
+                        text: fv.pickedAlbum ? (fv.pickedAlbum.have >= fv.pickedAlbum.songs ? "you have this album"
+                              : (fv.pickedAlbum.have > 0 ? fv.pickedAlbum.have + " of " + fv.pickedAlbum.songs + " songs here  ·  " : "")
+                                + (fv.pickedAlbum.picked ? "coming to you" : "double-click the cover or right-click to squirt it")) : ""
+                        color: fv.pickedAlbum && fv.pickedAlbum.picked ? theme.accent : theme.dim
+                        font.pixelSize: 12
+                    }
+                    SongList {
+                        id: friendSongList
+                        anchors { top: albumNote.visible ? albumNote.bottom : parent.top; topMargin: albumNote.visible ? 8 : 0
+                                  left: parent.left; right: parent.right; bottom: parent.bottom }
+                        entries: fv.songs
+                        header: "SONG"
+                        showArtist: true
+                        showAlbum: true
+                        albumHeader: "STATUS"
+                        showRating: false
+                        emptyText: fv.person && fv.person.songs === 0 ? "no song list from them yet. it arrives when they're online."
+                                 : fv.onlyMissing ? "you have every song here" : "no songs"
+                        onContextMenu: (picked, x, y) => fv.songMenu(picked, x, y)
                     }
                 }
             }
@@ -441,28 +480,18 @@ Item {
                 }
             }
 
+            // search results: their whole library
             SongList {
-                visible: fv.what === "music"
-                anchors { top: head.bottom; topMargin: 18; left: albumCol.right; leftMargin: 24; right: parent.right; bottom: parent.bottom }
-                entries: fv.searching ? fv.found : fv.songs
+                visible: fv.what === "music" && fv.searching
+                anchors { top: head.bottom; topMargin: 18; left: parent.left; right: parent.right; bottom: parent.bottom }
+                entries: fv.searching ? fv.found : []
                 header: fv.searching ? "SONG  ·  " + fv.found.length + " MATCHING \"" + friendSearch.text.trim().toUpperCase() + "\"" : "SONG"
                 showArtist: true
                 showAlbum: true
                 albumHeader: "STATUS"
                 showRating: false
-                emptyText: fv.searching ? "none of their songs match \"" + friendSearch.text.trim() + "\""
-                         : fv.person && fv.person.songs === 0 ? "no song list from them yet. it arrives when they're online."
-                         : fv.selAlbum === "missing" ? "you have every song they have" : "no songs"
-                onContextMenu: (picked, x, y) => {
-                    var keys = picked.filter(function(s) { return !s.have }).map(function(s) { return s.key })
-                    if (keys.length === 0) return
-                    root.showMenu([
-                        { text: keys.length === 1 ? "Squirt from " + fv.friendName : "Squirt " + keys.length + " songs from " + fv.friendName,
-                          action: function() { friends.pickSongs(fv.selId, keys, true) } },
-                        { text: keys.length === 1 ? "Don't squirt this song" : "Don't squirt these",
-                          action: function() { friends.pickSongs(fv.selId, keys, false) } }
-                    ], x, y)
-                }
+                emptyText: "none of their songs match \"" + friendSearch.text.trim() + "\""
+                onContextMenu: (picked, x, y) => fv.songMenu(picked, x, y)
             }
         }
     }

@@ -42,6 +42,8 @@ class FriendSync : public QObject
     // Album requests (kept by the relay, sorted: most +1s first): [{ id, kind ("album"|"artist"), artist, album,
     // text, either, by, at, plus: [names], picture (artist requests), status ("open"|"found"), foundIn, foundAs }]
     Q_PROPERTY(QVariantList requests READ requests NOTIFY requestsChanged)
+    // Goes up when a friend's album cover arrives (albumCover() has something new).
+    Q_PROPERTY(int coverRev READ coverRev NOTIFY coversChanged)
 
 public:
     FriendSync(Library *library, QObject *parent = nullptr);
@@ -57,6 +59,10 @@ public:
     QString myPicture() const;
     QString matrixId() const { return m_matrix; }
     QVariantList requests() const { return m_requests; }
+    int coverRev() const { return m_coverRev; }
+    // A friend's album cover (file URL): yours if you have the album, else one they sent
+    // (small, cached). "" while it's being asked for: coverRev goes up when it lands.
+    Q_INVOKABLE QString albumCover(const QString &friendId, const QString &albumKey);
     // "Album by Artist", "Artist - Album" or "Album". Answer comes back as requestResult().
     Q_INVOKABLE void addRequest(const QString &text);
     Q_INVOKABLE void closeRequest(int id);
@@ -112,6 +118,7 @@ signals:
     void friendsChanged();
     void requestsChanged();
     void requestResult(const QString &message, bool collected);
+    void coversChanged();
 
 private:
     // A song, or (book = true) an audiobook part: artist = author, album = book, track = part number.
@@ -171,6 +178,14 @@ private:
     QHash<QString, QString> m_localByKey;      // our songs: key -> path
     QHash<QString, QString> m_localArt;        // our songs: key -> cover image file
     QHash<QString, QString> m_coverWanted;     // song key -> album folder waiting for its cover
+    // album covers for the squirt tab
+    struct ThumbAsk { QString peer, albumKey, songKey; };
+    QList<ThumbAsk> m_thumbQueue;
+    QHash<QString, QString> m_thumbPending;    // song key -> album key (asked, not answered)
+    QSet<QString> m_thumbAsked;                // album keys asked for this session
+    int m_coverRev = 0;
+    QString thumbPath(const QString &albumKey) const;
+    void pumpThumbs();
     QSet<QString> m_received, m_failed;        // keys fetched / given up on this session
 
     // the song coming in

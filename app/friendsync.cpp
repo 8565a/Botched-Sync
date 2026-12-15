@@ -766,15 +766,40 @@ void FriendSync::onText(const QString &text)
         const QString key = m.value(QStringLiteral("k")).toString();
         QFile img(m_localArt.value(key));
         if (!img.fileName().isEmpty() && img.size() < 1500 * 1024 && img.open(QIODevice::ReadOnly)) {
+            QByteArray bytes = img.readAll();
+            if (m.value(QStringLiteral("small")).toBool()) {   // for their squirt tab: a small one
+                QImage pic;
+                if (pic.loadFromData(bytes)) {
+                    QByteArray out;
+                    QBuffer buf(&out);
+                    buf.open(QIODevice::WriteOnly);
+                    pic.scaled(300, 300, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        .convertToFormat(QImage::Format_RGB32).save(&buf, "JPG", 85);
+                    bytes = out;
+                }
+            }
             QJsonObject o;
             o.insert(QStringLiteral("t"), QStringLiteral("cover"));
             o.insert(QStringLiteral("k"), key);
-            o.insert(QStringLiteral("img"), QString::fromLatin1(img.readAll().toBase64()));
+            o.insert(QStringLiteral("img"), QString::fromLatin1(bytes.toBase64()));
             sendJson(o, from);
         }
         return;
     }
     if (t == QLatin1String("cover")) {
+        const QString thumbFor = m_thumbPending.take(m.value(QStringLiteral("k")).toString());
+        if (!thumbFor.isEmpty()) {   // a cover for the squirt tab
+            QImage pic;
+            if (pic.loadFromData(QByteArray::fromBase64(m.value(QStringLiteral("img")).toString().toLatin1()))) {
+                const QString path = thumbPath(thumbFor);
+                QDir().mkpath(QFileInfo(path).absolutePath());
+                pic.scaled(300, 300, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                    .convertToFormat(QImage::Format_RGB32).save(path, "JPG", 88);
+                ++m_coverRev;
+                emit coversChanged();
+            }
+            pumpThumbs();
+        }
         const QString folder = m_coverWanted.take(m.value(QStringLiteral("k")).toString());
         QImage img;
         if (!folder.isEmpty() && !QFileInfo::exists(folder + QStringLiteral("/cover.jpg"))
@@ -866,6 +891,60 @@ void FriendSync::onBinary(const QByteArray &data)
 QString FriendSync::bookKey(const Entry &e)
 {
     return QStringLiteral("b:") + norm(e.artist) + QChar(0x1F) + norm(e.album);
+}
+
+// ---- album covers for the squirt tab ----
+
+QString FriendSync::thumbPath(const QString &albumKey) const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/friend-covers/")
+        + QString::fromLatin1(QCryptographicHash::hash(albumKey.toUtf8(), QCryptographicHash::Sha1).toHex()) + QStringLiteral(".jpg");
+}
+
+QString FriendSync::albumCover(const QString &friendId, const QString &key)
+{
+    const QString cached = thumbPath(key);
+    if (QFileInfo::exists(cached))
+        return QUrl::fromLocalFile(cached).toString();
+    const auto it = m_friends.constFind(friendId);
+    if (it == m_friends.constEnd())
+        return QString();
+    QString first;
+    for (const Entry &e : it->songs) {
+        if (e.book || albumKey(e) != key)
+            continue;
+        // you have this album (or a song of it): your own cover
+        const QString mine = m_localArt.value(e.key);
+        if (!mine.isEmpty() && QFileInfo::exists(mine))
+            return QUrl::fromLocalFile(mine).toString();
+        if (first.isEmpty())
+            first = e.key;
+    }
+    if (!first.isEmpty() && it->online && !it->phone && !m_thumbAsked.contains(key)) {
+        m_thumbAsked.insert(key);
+        m_thumbQueue.append({friendId, key, first});
+        pumpThumbs();
+    }
+    return QString();
+}
+
+void FriendSync::pumpThumbs()
+{
+    // a few at a time, so a big library doesn't flood the server
+    while (m_thumbPending.size() < 3 && !m_thumbQueue.isEmpty()) {
+        const ThumbAsk a = m_thumbQueue.takeFirst();
+        m_thumbPending.insert(a.songKey, a.albumKey);
+        QJsonObject g;
+        g.insert(QStringLiteral("t"), QStringLiteral("getcover"));
+        g.insert(QStringLiteral("k"), a.songKey);
+        g.insert(QStringLiteral("small"), true);
+        sendJson(g, a.peer);
+        const QString songKey = a.songKey;
+        QTimer::singleShot(20000, this, [this, songKey] {   // no answer (no cover there): next
+            if (m_thumbPending.remove(songKey))
+                pumpThumbs();
+        });
+    }
 }
 
 QString FriendSync::albumKey(const Entry &e)

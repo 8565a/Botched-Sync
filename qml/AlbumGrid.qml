@@ -16,6 +16,8 @@ Item {
     property Component topStrip: null
     // Take the keyboard when shown, so the arrow keys work straight away.
     property bool autoFocus: true
+    // Optional: works out a cover per album as it comes into view (friends' albums).
+    property var artFor: null
     function takeFocus() { view.forceActiveFocus() }
     onVisibleChanged: if (visible && autoFocus) Qt.callLater(takeFocus)
     signal picked(var album)
@@ -141,7 +143,7 @@ Item {
                 id: cover
                 width: grid.tile
                 height: Math.round(grid.tile * grid.aspect)
-                source: cell.modelData.art
+                source: grid.artFor ? grid.artFor(cell.modelData) : (cell.modelData.art || "")
                 title: cell.modelData.title
                 selected: cell.isSelected
             }
