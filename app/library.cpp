@@ -31,6 +31,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <functional>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -126,11 +127,18 @@ QString picksFile()
 QString strippedTitle(const QString &title)
 {
     static const QRegularExpression prefix(QStringLiteral("^(?:\\d{1,3}\\s*[-\u2013]\\s*)+"));
-    static const QRegularExpression copyNo(QStringLiteral("\\s*\\(\\d{1,2}\\)$"));
+    // " (2)", " (2) (2) (2)", and cut-off ones like " (2) (2" or " ("
+    static const QRegularExpression copyNo(QStringLiteral("(?:\\s*\\(\\s*\\d{0,2}\\s*\\)?)+$"));
     QString t = title;
     t.remove(copyNo);
     const QString rest = QString(t).remove(prefix);
     return rest.trimmed().isEmpty() ? t.trimmed() : rest.trimmed();
+}
+
+// A title that got mangled: numbers stuck on the front, "(2)"s on the end, a cut-off "(".
+bool junkTitle(const QString &title)
+{
+    return strippedTitle(title) != title.trimmed() || title.count(QLatin1Char('(')) != title.count(QLatin1Char(')'));
 }
 
 // A title from a file name (no title tag): "08 Song", "08. Song", "08 - Song" -> "Song".
@@ -1802,16 +1810,35 @@ QVariantList Library::missingFrom(const QVariantList &deviceSongs) const
 
 QVariantList Library::findDuplicates(bool acrossAlbums) const
 {
-    QHash<QString, QVector<int>> byId;
-    for (int i = 0; i < m_tracks.size(); ++i) {
+    // Copies are found two ways, then joined: the same song by name (title + artist),
+    // and the same audio in one folder (same track number and length to the second),
+    // which catches copies whose titles got mangled or cut off ("47361 Im Still", "(2) (2)").
+    const int n = int(m_tracks.size());
+    QVector<int> parent(n);
+    for (int i = 0; i < n; ++i)
+        parent[i] = i;
+    std::function<int(int)> root = [&](int i) { return parent[i] == i ? i : (parent[i] = root(parent[i])); };
+    auto join = [&](int a, int b) { parent[root(a)] = root(b); };
+    QHash<QString, int> firstByName, firstByAudio;
+    for (int i = 0; i < n; ++i) {
         const Track &t = m_tracks.at(i);
-        if (normName(t.title).isEmpty())
-            continue;
-        QString k = songIdentity(t.title, t.artist);
-        if (!acrossAlbums)
-            k += QChar(0x1F) + normName(t.album);
-        byId[k].append(i);
+        if (!normName(t.title).isEmpty()) {
+            QString k = songIdentity(t.title, t.artist);
+            if (!acrossAlbums)
+                k += QChar(0x1F) + normName(t.album);
+            auto it = firstByName.constFind(k);
+            if (it == firstByName.constEnd()) firstByName.insert(k, i); else join(i, it.value());
+        }
+        if (t.durationMs > 0) {
+            const QString a = QFileInfo(t.path).absolutePath() + QChar(0x1F) + QString::number(t.trackNo)
+                              + QChar(0x1F) + QString::number((t.durationMs + 500) / 1000);
+            auto it = firstByAudio.constFind(a);
+            if (it == firstByAudio.constEnd()) firstByAudio.insert(a, i); else join(i, it.value());
+        }
     }
+    QHash<int, QVector<int>> byId;
+    for (int i = 0; i < n; ++i)
+        byId[root(i)].append(i);
     // Enough about each copy to tell them apart.
     auto copy = [this](const Track &t) {
         QVariantMap m = trackMap(t);
@@ -1856,6 +1883,10 @@ QVariantList Library::findDuplicates(bool acrossAlbums) const
                 continue;
             std::sort(same.begin(), same.end(), [&](int a, int b) {
                 const Track &x = m_tracks.at(a), &y = m_tracks.at(b);
+                if (junkTitle(x.title) != junkTitle(y.title))
+                    return !junkTitle(x.title);                   // a clean title over "08 - 08 - …" / "(2) (2)"
+                if (x.title != y.title && (x.title.startsWith(y.title) || y.title.startsWith(x.title)))
+                    return x.title.size() > y.title.size();       // the whole title over a cut-off one
                 if (lesserAlbum(x) != lesserAlbum(y))
                     return !lesserAlbum(x);                       // studio album first
                 if (x.year > 0 && y.year > 0 && x.year != y.year)
@@ -1930,15 +1961,33 @@ QVariantList Library::findLive() const
 
 QVariantList Library::duplicatesIn(const QVariantList &songs) const
 {
+    // By name, and by album + track number + length (mangled titles); a clean,
+    // complete title is the one kept.
     QHash<QString, QVariantList> by;
     QStringList order;
+    QHash<QString, QString> nameKeyOfAudio;   // album|track|length -> the group it went in
     for (const QVariant &v : songs) {
         const QVariantMap s = v.toMap();
-        const QString k = songIdentity(s.value(QStringLiteral("title")).toString(), s.value(QStringLiteral("artist")).toString());
+        QString k = songIdentity(s.value(QStringLiteral("title")).toString(), s.value(QStringLiteral("artist")).toString());
+        const QString audio = normName(s.value(QStringLiteral("album")).toString()) + QChar(0x1F)
+                              + QString::number(s.value(QStringLiteral("trackNo")).toInt()) + QChar(0x1F)
+                              + s.value(QStringLiteral("length")).toString();
+        if (!by.contains(k) && nameKeyOfAudio.contains(audio))
+            k = nameKeyOfAudio.value(audio);
+        else if (!nameKeyOfAudio.contains(audio))
+            nameKeyOfAudio.insert(audio, k);
         if (!by.contains(k))
             order.append(k);
         by[k].append(s);
     }
+    for (auto it = by.begin(); it != by.end(); ++it)
+        std::stable_sort(it->begin(), it->end(), [](const QVariant &a, const QVariant &b) {
+            const QString x = a.toMap().value(QStringLiteral("title")).toString();
+            const QString y = b.toMap().value(QStringLiteral("title")).toString();
+            if (junkTitle(x) != junkTitle(y))
+                return !junkTitle(x);
+            return x.size() > y.size() && x.startsWith(y);
+        });
     QVariantList out;
     for (const QString &k : std::as_const(order)) {
         const QVariantList &g = by[k];
