@@ -24,6 +24,8 @@ class Updater : public QObject
     Q_PROPERTY(double progress READ progress NOTIFY changed)  // 0..1 while downloading
     Q_PROPERTY(bool available READ available CONSTANT)        // running as an AppImage
     Q_PROPERTY(bool automatic READ automatic WRITE setAutomatic NOTIFY changed)
+    Q_PROPERTY(QString build READ build CONSTANT)              // short commit this copy was built from
+
 
 public:
     explicit Updater(QObject *parent = nullptr);
@@ -33,6 +35,7 @@ public:
     double progress() const { return m_progress; }
     bool available() const;
     bool automatic() const;
+    QString build() const;
     void setAutomatic(bool on);
 
     Q_INVOKABLE void check();     // look now (and download if there's something newer)

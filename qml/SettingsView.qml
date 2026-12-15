@@ -854,7 +854,7 @@ Item {
                     }
                 }
                 Text {
-                    text: "Botched Sync  ·  alpha 1.0  ·  libzune " + device.libraryVersion
+                    text: "Botched Sync  ·  alpha 1.0" + (updater.build !== "" ? "  ·  build " + updater.build : "") + "  ·  libzune " + device.libraryVersion
                     color: theme.dim
                     font.pixelSize: 14
                 }

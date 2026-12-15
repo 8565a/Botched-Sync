@@ -57,6 +57,11 @@ bool Updater::available() const
     return !appImage().isEmpty() && QFileInfo(appImage()).isFile();
 }
 
+QString Updater::build() const
+{
+    return QString::fromLatin1(BOTCHED_COMMIT).left(7);
+}
+
 bool Updater::automatic() const
 {
     return QSettings().value(QStringLiteral("update/automatic"), true).toBool();
