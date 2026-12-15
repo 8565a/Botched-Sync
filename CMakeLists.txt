@@ -86,6 +86,7 @@ qt_add_executable(zunesync
     app/wallet.h app/wallet.cpp
     app/friendsync.h app/friendsync.cpp app/qrcode.h
     app/listenparty.h app/listenparty.cpp
+    app/watchparty.h app/watchparty.cpp
     app/zuneprep.h app/zuneprep.cpp
     app/playstats.h app/playstats.cpp
     app/updater.h app/updater.cpp

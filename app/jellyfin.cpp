@@ -17,6 +17,8 @@
 #include <QUrlQuery>
 #include <QTimer>
 #include <QUuid>
+#include <QRegularExpression>
+#include <cstdlib>
 
 namespace {
 
@@ -258,6 +260,137 @@ QVariantMap Jellyfin::itemMap(const QJsonObject &o) const
         m.insert(QStringLiteral("season"), o.value(QStringLiteral("IndexNumber")).toInt());   // for Season items
     }
     return m;
+}
+
+// ---- watch party ----
+
+namespace {
+QString plainName(const QString &s)
+{
+    return s.toLower().replace(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}]+")), QStringLiteral(" ")).simplified();
+}
+QString plainServer(QString s)
+{
+    s = s.trimmed().toLower();
+    while (s.endsWith(QLatin1Char('/')))
+        s.chop(1);
+    return s;
+}
+}
+
+void Jellyfin::findForParty(const QJsonObject &ref, std::function<void(const QVariantMap &)> done)
+{
+    if (!signedIn()) {
+        done({});
+        return;
+    }
+    // Like getJson, but a miss (not found, no access) answers instead of complaining.
+    auto fetch = [this](const QString &path, const QList<QPair<QString, QString>> &query,
+                        std::function<void(bool, const QJsonObject &)> cb) {
+        QNetworkReply *reply = m_net.get(request(path, query));
+        connect(reply, &QNetworkReply::finished, this, [reply, cb] {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError) {
+                cb(false, {});
+                return;
+            }
+            const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+            cb(true, doc.isObject() ? doc.object() : QJsonObject{{QStringLiteral("Items"), doc.array()}});
+        });
+    };
+    const QString kind = ref.value(QStringLiteral("kind")).toString();
+    const QString title = ref.value(QStringLiteral("title")).toString();
+    const int year = ref.value(QStringLiteral("year")).toInt();
+    const QString show = ref.value(QStringLiteral("show")).toString();
+    const int season = ref.value(QStringLiteral("season")).toInt();
+    const int episode = ref.value(QStringLiteral("episode")).toInt();
+
+    // By name, on whatever server this account is on.
+    auto byName = [=]() {
+        if (kind == QLatin1String("tv")) {
+            if (show.isEmpty() || episode <= 0) {
+                done({});
+                return;
+            }
+            fetch(QStringLiteral("/Items"), {{QStringLiteral("userId"), m_userId},
+                                             {QStringLiteral("IncludeItemTypes"), QStringLiteral("Series")},
+                                             {QStringLiteral("Recursive"), QStringLiteral("true")},
+                                             {QStringLiteral("searchTerm"), show},
+                                             {QStringLiteral("Limit"), QStringLiteral("20")}},
+                  [=](bool ok, const QJsonObject &o) {
+                const QJsonArray items = o.value(QStringLiteral("Items")).toArray();
+                QString seriesId;
+                for (const QJsonValue &v : items)
+                    if (plainName(v.toObject().value(QStringLiteral("Name")).toString()) == plainName(show)) {
+                        seriesId = v.toObject().value(QStringLiteral("Id")).toString();
+                        break;
+                    }
+                if (seriesId.isEmpty() && items.size() == 1)
+                    seriesId = items.first().toObject().value(QStringLiteral("Id")).toString();
+                if (!ok || seriesId.isEmpty()) {
+                    done({});
+                    return;
+                }
+                fetch(QStringLiteral("/Shows/%1/Episodes").arg(seriesId),
+                      {{QStringLiteral("userId"), m_userId},
+                       {QStringLiteral("season"), QString::number(season)},
+                       {QStringLiteral("Fields"), QStringLiteral("Path")}},
+                      [=](bool ok2, const QJsonObject &eps) {
+                    if (ok2)
+                        for (const QJsonValue &v : eps.value(QStringLiteral("Items")).toArray())
+                            if (v.toObject().value(QStringLiteral("IndexNumber")).toInt() == episode
+                                && v.toObject().value(QStringLiteral("ParentIndexNumber")).toInt() == season) {
+                                done(itemMap(v.toObject()));
+                                return;
+                            }
+                    done({});
+                });
+            });
+            return;
+        }
+        if (title.isEmpty()) {
+            done({});
+            return;
+        }
+        fetch(QStringLiteral("/Items"), {{QStringLiteral("userId"), m_userId},
+                                         {QStringLiteral("IncludeItemTypes"), kind == QLatin1String("movie")
+                                              ? QStringLiteral("Movie") : QStringLiteral("Movie,Video")},
+                                         {QStringLiteral("Recursive"), QStringLiteral("true")},
+                                         {QStringLiteral("searchTerm"), title},
+                                         {QStringLiteral("Fields"), QStringLiteral("Path,ProductionYear")},
+                                         {QStringLiteral("Limit"), QStringLiteral("30")}},
+              [=](bool ok, const QJsonObject &o) {
+            const QJsonObject *best = nullptr;
+            const QJsonArray items = o.value(QStringLiteral("Items")).toArray();
+            QList<QJsonObject> list;
+            for (const QJsonValue &v : items)
+                list.append(v.toObject());
+            for (const QJsonObject &it : list) {
+                if (plainName(it.value(QStringLiteral("Name")).toString()) != plainName(title))
+                    continue;
+                const int y = it.value(QStringLiteral("ProductionYear")).toInt();
+                if (year > 0 && y > 0 && std::abs(y - year) > 1)
+                    continue;   // a remake with the same name
+                best = &it;
+                break;
+            }
+            done(ok && best ? itemMap(*best) : QVariantMap());
+        });
+    };
+
+    const QString id = ref.value(QStringLiteral("id")).toString();
+    if (!id.isEmpty() && plainServer(ref.value(QStringLiteral("server")).toString()) == plainServer(m_server)) {
+        // the same server: the very same item, if this account can see it
+        fetch(QStringLiteral("/Users/%1/Items/%2").arg(m_userId, id), {},
+              [=](bool ok, const QJsonObject &o) {
+            if (ok && o.value(QStringLiteral("Id")).toString() == id)
+                done(itemMap(o));
+            else
+                byName();
+        });
+        return;
+    }
+    byName();
 }
 
 void Jellyfin::loadMovies()

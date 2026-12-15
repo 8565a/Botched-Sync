@@ -78,6 +78,10 @@ public:
     // Download to a temporary folder, hand the file to the Zune, then delete it.
     // Nothing is added to your collection.
     Q_INVOKABLE void sendToZune(const QVariantList &items);
+    // Watch party: find what a friend is watching on this account's server (an item map,
+    // or empty if it isn't there). ref: {server, id, kind, title, year, show, season, episode}.
+    // The same server: the same item; another server: matched by name.
+    void findForParty(const QJsonObject &ref, std::function<void(const QVariantMap &)> done);
 
 signals:
     void accountChanged();

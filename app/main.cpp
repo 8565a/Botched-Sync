@@ -9,6 +9,7 @@
 #include "podcasts.h"
 #include "friendsync.h"
 #include "listenparty.h"
+#include "watchparty.h"
 #include "zuneprep.h"
 #include "playstats.h"
 #include "updater.h"
@@ -158,6 +159,7 @@ int main(int argc, char *argv[])
     Wallet wallet;
     FriendSync friendSync(&library);
     ListenParty party(&friendSync, &player);   // listening together
+    WatchParty watchParty(&friendSync, &jellyfin);   // watching together (Jellyfin)
     ZunePrep zunePrep(&library);               // audiobooks made Zune-ready ahead of time
     PlayStats playStats;                       // what you listened to and watched, for "your year"
     Updater updater;                           // the AppImage updates itself from GitHub Releases
@@ -176,6 +178,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("wallet"), &wallet);
     engine.rootContext()->setContextProperty(QStringLiteral("friends"), &friendSync);
     engine.rootContext()->setContextProperty(QStringLiteral("party"), &party);
+    engine.rootContext()->setContextProperty(QStringLiteral("watchParty"), &watchParty);
     engine.rootContext()->setContextProperty(QStringLiteral("zunePrep"), &zunePrep);
     engine.rootContext()->setContextProperty(QStringLiteral("playStats"), &playStats);
     engine.rootContext()->setContextProperty(QStringLiteral("updater"), &updater);

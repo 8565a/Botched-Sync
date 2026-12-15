@@ -18,16 +18,19 @@ Rectangle {
         if (item.jellyfin) return item.played ? 0 : (item.positionMs || 0)
         return item.path ? library.resumeFor(item.path) : 0
     }
-    function open(item, fromStart) {
+    // startMs: start right there (a watch party joining in partway).
+    function open(item, fromStart, startMs) {
         finish()
         current = item
-        const start = fromStart ? 0 : startPoint(item)
-        video.setStartAt(start > 60000 ? start : 0)
-        resumedFrom = start > 60000 ? start : 0
+        const exact = startMs !== undefined && startMs !== null && startMs >= 0
+        const start = exact ? startMs : fromStart ? 0 : startPoint(item)
+        video.setStartAt(exact ? start : start > 60000 ? start : 0)
+        resumedFrom = !exact && start > 60000 ? start : 0
         if (resumedFrom > 0) resumeOffer.restart()
         video.source = item.url
         video.play()
         jellyfin.reportStart(item, resumedFrom)
+        watchParty.setItem(item)   // hosting a watch party: everyone else gets it too
         showControls()
     }
     // Save the spot of whatever is playing (before closing or moving on).
@@ -40,10 +43,16 @@ Rectangle {
     }
     function startOver() {
         resumedFrom = 0
-        video.setPosition(0)
+        seekTo(0)
         showControls()
     }
+    // In a watch party your buttons go to everyone.
+    function seekTo(ms) {
+        if (watchParty.active) watchParty.control("seek", ms)
+        else video.setPosition(ms)
+    }
     function close() {
+        watchParty.videoClosed()   // the host ends the party, a guest leaves it
         finish()
         video.stop()
         if (root.visibility === Window.FullScreen)
@@ -51,11 +60,12 @@ Rectangle {
         root.videoItem = null
     }
     function togglePlay() {
-        if (video.playing) video.pause(); else video.play()
+        if (watchParty.active) watchParty.control(video.playing ? "pause" : "play", video.position)
+        else if (video.playing) video.pause(); else video.play()
         showControls()
     }
     function skip(seconds) {
-        video.setPosition(Math.max(0, Math.min(video.duration, video.position + seconds * 1000)))
+        seekTo(Math.max(0, Math.min(video.duration, video.position + seconds * 1000)))
         showControls()
     }
     function showControls() {
@@ -87,10 +97,12 @@ Rectangle {
                                            it.show || "", video.duration)
             }
             vv.current = null
-            if (!root.playNextVideo()) vv.showControls()
+            // a guest in a watch party waits for the host to put on the next one
+            if ((watchParty.active && !watchParty.hosting) || !root.playNextVideo()) vv.showControls()
         }
         onPlayingChanged: vv.saveSpot()   // pausing saves the exact spot
         onFailed: (message) => root.showMessage("couldn't play this video", message)
+        Component.onCompleted: watchParty.setVideo(video)
     }
 
     function saveSpot() {
@@ -150,8 +162,34 @@ Rectangle {
                 onClicked: vv.close()
             }
         }
+        // watch party: start one with this, or who you're watching with
         Text {
-            anchors { left: back.right; leftMargin: 32; right: parent.right; rightMargin: 36; baseline: back.baseline }
+            id: partyLink
+            anchors { right: parent.right; rightMargin: 36; baseline: back.baseline }
+            visible: vv.current !== null && (watchParty.active || vv.current.jellyfin === true)
+            text: watchParty.active
+                  ? (watchParty.members.length > 1 ? "watching with " + watchParty.members.filter(function(n) { return n !== friends.myName }).join(", ")
+                                                   : watchParty.hosting ? "watch party: waiting for friends" : watchParty.status)
+                    + (watchParty.hosting ? "  ·  end party" : "  ·  leave")
+                  : "watch with friends"
+            color: partyArea.containsMouse ? theme.accent : "#FFFFFF"
+            font.pixelSize: 15
+            MouseArea {
+                id: partyArea
+                anchors { fill: parent; margins: -6 }
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (watchParty.active) { watchParty.leave(); return }
+                    watchParty.host()
+                    if (watchParty.hosting) watchParty.setItem(vv.current)
+                    else root.showMessage("watch party", watchParty.status)
+                }
+            }
+        }
+        Text {
+            anchors { left: back.right; leftMargin: 32; right: partyLink.visible ? partyLink.left : parent.right
+                      rightMargin: partyLink.visible ? 28 : 36; baseline: back.baseline }
             elide: Text.ElideRight
             text: root.videoItem ? String(root.videoItem.title).toLowerCase() : ""
             color: "#FFFFFF"
@@ -228,7 +266,7 @@ Rectangle {
                     enabled: video.duration > 0
                     cursorShape: Qt.PointingHandCursor
                     onClicked: (mouse) => {
-                        video.setPosition(video.duration * Math.max(0, Math.min(1, mouse.x / width)))
+                        vv.seekTo(video.duration * Math.max(0, Math.min(1, mouse.x / width)))
                         vv.showControls()
                     }
                 }
@@ -288,7 +326,7 @@ Rectangle {
         Text {
             id: nextLink
             anchors { right: fsLink.left; rightMargin: 28; verticalCenter: buttons.verticalCenter }
-            visible: root.nextVideo !== null
+            visible: root.nextVideo !== null && (!watchParty.active || watchParty.hosting)
             text: "next episode ›"
             color: nextArea.containsMouse ? theme.accent : "#FFFFFF"
             font.pixelSize: 14

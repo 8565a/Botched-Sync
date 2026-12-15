@@ -260,7 +260,8 @@ Window {
     property int videoIndex: -1
     readonly property var nextVideo: (videoIndex >= 0 && videoIndex + 1 < videoQueue.length) ? videoQueue[videoIndex + 1] : null
     // fromStart: ignore where you left off.
-    function playVideo(item, list, fromStart) {
+    // startMs: start exactly there (joining a watch party partway).
+    function playVideo(item, list, fromStart, startMs) {
         player.pause()
         videoQueue = []
         videoIndex = -1
@@ -274,7 +275,17 @@ Window {
         if (item.jellyfin && item.kind === "tv" && videoQueue.length === 0)
             jellyfin.fetchSeason(item.seriesId, item.seasonId, item.id)
         videoItem = item
-        videoView.open(item, fromStart === true)
+        videoView.open(item, fromStart === true, startMs)
+    }
+    Connections {
+        target: watchParty
+        // in a friend's watch party: open what they put on, at their spot
+        function onOpenItem(item, posMs, playing) { root.playVideo(item, [], true, posMs) }
+        function onCloseVideo() {
+            const why = watchParty.status
+            if (root.videoItem) videoView.close()
+            root.showMessage("watch party over", why)
+        }
     }
     function playNextVideo() {
         if (!nextVideo) return false

@@ -186,6 +186,14 @@ void MpvVideo::setPosition(double ms)
     mpv_command_async(m_mpv, 0, cmd);
 }
 
+void MpvVideo::setSpeed(double speed)
+{
+    if (!m_mpv)
+        return;
+    double x = speed;
+    mpv_set_property(m_mpv, "speed", MPV_FORMAT_DOUBLE, &x);
+}
+
 void MpvVideo::setVolume(double v)
 {
     m_volume = qBound(0.0, v, 100.0);

@@ -525,6 +525,10 @@ void FriendSync::onText(const QString &text)
         emit partyMessage(m);
         return;
     }
+    if (t.startsWith(QLatin1String("watch-"))) {   // watch party: handled in watchparty.cpp
+        emit watchMessage(m);
+        return;
+    }
 
     if (t == QLatin1String("error")) {
         setStatus(QStringLiteral("the server said: %1").arg(m.value(QStringLiteral("message")).toString()));

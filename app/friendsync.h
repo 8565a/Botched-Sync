@@ -105,6 +105,7 @@ public:
 
 signals:
     void partyMessage(const QJsonObject &message);   // "party-…" messages
+    void watchMessage(const QJsonObject &message);   // "watch-…" messages (watchparty.cpp)
     void peerLeft(const QString &id);
     void settingsChanged();
     void stateChanged();

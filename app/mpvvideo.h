@@ -43,6 +43,8 @@ public:
     Q_INVOKABLE void pause();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void setPosition(double ms);
+    // Playback speed (1 = normal). The watch party nudges it a little to stay in step.
+    Q_INVOKABLE void setSpeed(double speed);
     QVariantList audioTracks() const { return m_audioTracks; }
     int audioTrack() const { return m_audioTrack; }
     Q_INVOKABLE void setAudioTrack(int id);   // also remembers its language for next time

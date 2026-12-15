@@ -105,6 +105,12 @@ Item {
         } else {
             items.push({ text: "Play", action: function() { root.playVideo(one, queue, true) } })
         }
+        if (!watchParty.active)
+            items.push({ text: "Watch with friends", action: function() {
+                watchParty.host()
+                if (watchParty.hosting) root.playVideo(one, queue, one.played || one.positionMs <= 60000)
+                else root.showMessage("watch party", watchParty.status)
+            } })
         items.push(one.played
             ? { text: "Mark unwatched", action: function() { list.forEach(function(i) { jellyfin.markPlayed(i.id, false) }) } }
             : { text: "Mark watched", action: function() { list.forEach(function(i) { jellyfin.markPlayed(i.id, true) }) } })
@@ -354,8 +360,54 @@ Item {
             }
         }
 
+        // Watch parties: ones friends are hosting (join), or the one you're in.
+        Column {
+            id: partyBar
+            anchors { top: top.bottom; topMargin: visible ? 14 : 0; left: parent.left; right: parent.right }
+            visible: watchParty.active || watchParty.parties.length > 0
+            height: visible ? implicitHeight : 0
+            spacing: 6
+            Repeater {
+                model: watchParty.active ? [] : watchParty.parties
+                delegate: Row {
+                    required property var modelData
+                    spacing: 18
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.name + " is hosting a watch party" + (modelData.title ? ": " + modelData.title : "")
+                        color: theme.text
+                        font.pixelSize: 15
+                    }
+                    LinkText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "join"
+                        color: theme.accent
+                        font.pixelSize: 15
+                        onClicked: watchParty.join(modelData.id)
+                    }
+                }
+            }
+            Row {
+                visible: watchParty.active
+                spacing: 18
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: (watchParty.hosting ? "your watch party" : watchParty.hostName + "'s watch party")
+                          + (watchParty.title ? ": " + watchParty.title : "") + "  ·  " + watchParty.status
+                    color: theme.text
+                    font.pixelSize: 15
+                }
+                LinkText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: watchParty.hosting ? "end it" : "leave"
+                    font.pixelSize: 15
+                    onClicked: watchParty.leave()
+                }
+            }
+        }
+
         Item {
-            anchors { top: top.bottom; topMargin: 14; left: parent.left; right: parent.right; bottom: parent.bottom }
+            anchors { top: partyBar.bottom; topMargin: 14; left: parent.left; right: parent.right; bottom: parent.bottom }
 
             AlbumGrid {
                 id: movieGrid
