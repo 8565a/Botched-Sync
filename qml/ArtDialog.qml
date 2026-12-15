@@ -1,7 +1,6 @@
 // Find album art: search MusicBrainz, show covers, click one to use it.
 // dialogData: { artist, album }  (the album as the collection groups it)
 import QtQuick
-import QtQuick.Dialogs
 
 Column {
     id: dlg
@@ -34,17 +33,6 @@ Column {
             dlg.searching = false
             dlg.results = list
             dlg.error = err
-        }
-    }
-
-    FileDialog {
-        id: fileDialog
-        title: "choose a cover image"
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)"]
-        onAccepted: {
-            const a = dlg.artist, b = dlg.album, f = selectedFile
-            root.closeDialog()
-            artFinder.applyFile(a, b, f)
         }
     }
 
@@ -148,7 +136,16 @@ Column {
     Row {
         anchors.right: parent.right
         spacing: 10
-        DialogButton { text: "choose an image file..."; onClicked: fileDialog.open() }
+        DialogButton {
+            text: "choose an image file..."
+            // The file picker lives in the main window: one inside this dialog went away with
+            // the dialog while it was still open, and that crashed the app.
+            onClicked: {
+                const a = dlg.artist, b = dlg.album
+                root.closeDialog()
+                Qt.callLater(function() { root.chooseCoverFile(a, b) })
+            }
+        }
         DialogButton { text: "cancel"; onClicked: root.closeDialog() }
     }
 }

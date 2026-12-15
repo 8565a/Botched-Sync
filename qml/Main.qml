@@ -1,6 +1,7 @@
 // zunesync main window: Zune-style pivots on top, content in the middle,
 // device and playback bar along the bottom.
 import QtQuick
+import QtQuick.Dialogs
 
 Window {
     id: root
@@ -1051,6 +1052,20 @@ Window {
     Component { id: duplicatesDialog; DuplicatesDialog {} }
     Component { id: liveDialog; LiveDialog {} }
     Component { id: genreDialog; GenreDialog {} }
+    // Album art from a file (right-click an album > Find album art > choose an image file).
+    FileDialog {
+        id: coverFileDialog
+        property string forArtist: ""
+        property string forAlbum: ""
+        title: "choose a cover image"
+        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp *.bmp)", "All files (*)"]
+        onAccepted: artFinder.applyFile(forArtist, forAlbum, selectedFile)
+    }
+    function chooseCoverFile(artist, album) {
+        coverFileDialog.forArtist = artist
+        coverFileDialog.forAlbum = album
+        coverFileDialog.open()
+    }
     Component { id: tagFixDialog; TagFixDialog {} }
 
     Connections {
