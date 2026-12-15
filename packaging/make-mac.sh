@@ -39,6 +39,15 @@ iconutil -c icns "$ICONSET" -o assets/botched-sync.icns
 
 say "2/5 building Botched Sync $VERSION for $ARCH"
 export PKG_CONFIG_PATH="$BREW/opt/libgcrypt/lib/pkgconfig:$BREW/opt/libgpg-error/lib/pkgconfig:$BREW/opt/openssl@3/lib/pkgconfig:$BREW/opt/libusb/lib/pkgconfig:$BREW/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+# mpv's pkg-config file lists libarchive (and other "keg-only" Homebrew
+# packages) that Homebrew keeps out of $BREW/lib/pkgconfig. If pkg-config
+# can't find one, it drops mpv altogether and the link fails ("_mpv_create"
+# not found), so add every installed package's own pkgconfig folder last.
+for pc in "$BREW"/opt/*/lib/pkgconfig; do
+    [ -d "$pc" ] && PKG_CONFIG_PATH="$PKG_CONFIG_PATH:$pc"
+done
+export PKG_CONFIG_PATH
+pkg-config --exists --print-errors mpv || { echo "pkg-config can't use mpv (see above)"; exit 1; }
 cmake -S "$HERE" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" \
       -DLIBZUNE_DIR="$(cd "$HERE/../libzune" && pwd)"
