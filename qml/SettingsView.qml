@@ -324,6 +324,13 @@ Item {
                     font.pixelSize: 15
                     onClicked: root.syncMusicNow(false)
                 }
+                LinkText {
+                    visible: device.connected && !device.busy && device.songs.length > 0
+                    text: "delete all music on the zune"
+                    color: theme.dim
+                    font.pixelSize: 15
+                    onClicked: root.confirmDeleteAllMusicFromZune()
+                }
             }
             Column {
                 visible: settings.category === "music"

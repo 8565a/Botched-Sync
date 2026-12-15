@@ -169,6 +169,13 @@ Item {
             font.pixelSize: 15
             onClicked: if (dupes > 0) root.findDuplicates("zune")
         }
+        LinkText {
+            visible: !device.busy && dv.info.authOk === true && dv.section === "music" && device.songs.length > 0
+            text: "delete all music on the zune"
+            color: theme.dim
+            font.pixelSize: 15
+            onClicked: root.confirmDeleteAllMusicFromZune()
+        }
         Text {
             width: parent.width
             wrapMode: Text.WordWrap

@@ -926,6 +926,23 @@ Window {
             onConfirm: function() { device.deleteSongs(list) }
         })
     }
+    // Every song on the Zune (device tab and settings > zune > music sync).
+    function confirmDeleteAllMusicFromZune() {
+        const list = device.songs
+        if (!device.connected || device.busy || !list || list.length === 0) return
+        const n = list.length
+        openDialog(confirmDialog, {
+            title: "delete all " + n + " songs from your zune?",
+            message: "This removes every song from " + (device.info.name || "your Zune")
+                     + ". Videos, podcasts, audiobooks and photos stay, and your collection on this computer isn't touched. "
+                     + (library.musicSync === "off" ? ""
+                        : "Music sync is on, so your music goes back on the next time the Zune connects "
+                          + "(set music sync to off first if you don't want that). ")
+                     + "This can't be undone.",
+            confirmText: "delete all music",
+            onConfirm: function() { device.deleteSongs(list) }
+        })
+    }
     // Videos, photos, podcast episodes or audiobook parts on the Zune.
     function confirmDeleteMediaFromZune(list, kind) {
         if (!list || list.length === 0) return
