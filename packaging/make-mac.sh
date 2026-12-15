@@ -4,7 +4,7 @@
 #   dist/Botched_Sync-<version>-macOS-<arm64|x86_64>.dmg   (what people download: drag it into Applications)
 # Needs Homebrew:  brew install qt mpv taglib libusb libgcrypt ffmpeg openssl@3 pkg-config
 # and libzune cloned next to this folder (git clone https://github.com/badgeromen/libzune.git ../libzune).
-# GitHub builds it with .github/workflows/mac.yml.
+# GitHub builds it with .github/workflows/mac.yml (Apple Silicon machines can queue for a while).
 #
 # The app isn't signed with an Apple developer ID (that costs $99 a year), only "ad-hoc",
 # so the first time it opens macOS says it's from an unidentified developer:
