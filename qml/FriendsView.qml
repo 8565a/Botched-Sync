@@ -17,6 +17,11 @@ Item {
     }
     readonly property var albums: rev >= 0 && selId !== "" ? friends.friendAlbums(selId) : []
     readonly property var songs: rev >= 0 && selId !== "" && what === "music" ? friends.friendSongs(selId, selAlbum) : []
+    // Search their whole library: title, artist or album with every word typed.
+    readonly property bool searching: what === "music" && friendSearch.words.length > 0
+    readonly property var found: rev >= 0 && selId !== "" && searching
+        ? friends.friendSongs(selId, "").filter(function(s) { return friendSearch.matches(s.title + " " + s.artist + " " + s.realAlbum) })
+        : []
     readonly property var books: rev >= 0 && selId !== "" ? friends.friendBooks(selId) : []
     // book rows for the list: title = book, artist = author, album = status, length = size
     readonly property var bookRows: books.map(function(b) {
@@ -31,7 +36,7 @@ Item {
     })
 
     onPeopleChanged: if (selId === "" && people.length > 0) selId = people[0].id
-    onSelIdChanged: selAlbum = "missing"
+    onSelIdChanged: { selAlbum = "missing"; friendSearch.clear() }
 
     readonly property string friendName: person ? person.name : "friend"
     function n(x) { return Number(x).toLocaleString(Qt.locale(), "f", 0) }
@@ -277,9 +282,15 @@ Item {
                 name: fv.person ? fv.person.name : ""
                 online: fv.person ? fv.person.online : false
             }
+            SearchBox {
+                id: friendSearch
+                anchors { right: parent.right; top: bigAv.top }
+                visible: fv.what === "music"
+                placeholder: "search " + fv.friendName + "'s songs"
+            }
             Column {
                 id: head
-                anchors { left: bigAv.right; leftMargin: 22; right: parent.right; top: bigAv.top }
+                anchors { left: bigAv.right; leftMargin: 22; right: friendSearch.left; rightMargin: 18; top: bigAv.top }
                 spacing: 6
                 Row {
                     spacing: 14
@@ -433,13 +444,14 @@ Item {
             SongList {
                 visible: fv.what === "music"
                 anchors { top: head.bottom; topMargin: 18; left: albumCol.right; leftMargin: 24; right: parent.right; bottom: parent.bottom }
-                entries: fv.songs
-                header: "SONG"
+                entries: fv.searching ? fv.found : fv.songs
+                header: fv.searching ? "SONG  ·  " + fv.found.length + " MATCHING \"" + friendSearch.text.trim().toUpperCase() + "\"" : "SONG"
                 showArtist: true
                 showAlbum: true
                 albumHeader: "STATUS"
                 showRating: false
-                emptyText: fv.person && fv.person.songs === 0 ? "no song list from them yet. it arrives when they're online."
+                emptyText: fv.searching ? "none of their songs match \"" + friendSearch.text.trim() + "\""
+                         : fv.person && fv.person.songs === 0 ? "no song list from them yet. it arrives when they're online."
                          : fv.selAlbum === "missing" ? "you have every song they have" : "no songs"
                 onContextMenu: (picked, x, y) => {
                     var keys = picked.filter(function(s) { return !s.have }).map(function(s) { return s.key })

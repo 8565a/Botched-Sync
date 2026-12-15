@@ -104,6 +104,7 @@ qt_add_resources(zunesync "qml"
         qml/AlbumGrid.qml
         qml/AudiobookView.qml
         qml/SongList.qml
+        qml/SearchBox.qml
         qml/MusicView.qml
         qml/MediaView.qml
         qml/StorageBar.qml

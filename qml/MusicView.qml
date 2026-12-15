@@ -45,6 +45,14 @@ Item {
         if (mode === "albums") return []
         return library.songs(selArtist, "")
     }
+    // Search: every song whose title, artist or album has all the words typed.
+    readonly property bool searching: search.words.length > 0
+    readonly property var found: {
+        if (rev < 0 || !searching) return []
+        return library.songs("", "").filter(function(t) {
+            return search.matches(t.title + " " + t.artist + " " + (t.albumArtist || "") + " " + t.album)
+        })
+    }
     readonly property string emptyLibrary: library.songCount === 0
         ? (library.scanning ? "scanning your music..." : "no music found in " + library.musicFolder + ". pick your music folder in settings.")
         : "no songs"
@@ -55,11 +63,36 @@ Item {
         root.showMenu(root.songMenu(items, mode === "playlists" ? { playlist: selPlaylist } : {}), x, y)
     }
 
+    SearchBox {
+        id: search
+        anchors { right: parent.right; top: parent.top }
+        placeholder: "search songs"
+    }
+    Text {
+        anchors { left: parent.left; verticalCenter: search.verticalCenter }
+        visible: music.searching
+        text: music.found.length + (music.found.length === 1 ? " song" : " songs") + " matching \"" + search.text.trim() + "\""
+        color: theme.dim
+        font.pixelSize: 13
+    }
+    // search results (over the other views while searching)
+    SongList {
+        anchors { fill: parent; topMargin: 46 }
+        visible: music.searching
+        entries: music.searching ? music.found : []
+        showArtist: true
+        showAlbum: true
+        emptyText: "no songs match \"" + search.text.trim() + "\""
+        onActivated: (i) => root.playList(music.found, i)
+        onContextMenu: (items, x, y) => root.showMenu(root.songMenu(items, {}), x, y)
+        onDeletePressed: (items) => root.confirmDeleteFiles(items)
+    }
+
     // artists: ARTIST | ALBUM | SONG
     Row {
-        anchors.fill: parent
+        anchors { fill: parent; topMargin: 46 }
         spacing: 28
-        visible: music.mode === "artists"
+        visible: music.mode === "artists" && !music.searching
         NameList {
             id: artistCol
             width: 220
@@ -100,9 +133,9 @@ Item {
 
     // albums: ALBUM grid | SONG
     Row {
-        anchors.fill: parent
+        anchors { fill: parent; topMargin: 46 }
         spacing: 28
-        visible: music.mode === "albums"
+        visible: music.mode === "albums" && !music.searching
         AlbumGrid {
             id: allAlbums
             width: Math.round((parent.width - 28) * 0.6)
@@ -130,8 +163,8 @@ Item {
 
     // songs: everything
     SongList {
-        anchors.fill: parent
-        visible: music.mode === "songs"
+        anchors { fill: parent; topMargin: 46 }
+        visible: music.mode === "songs" && !music.searching
         entries: music.mode === "songs" ? music.songList : []
         showArtist: true
         showAlbum: true
@@ -143,9 +176,9 @@ Item {
 
     // genres: GENRE | SONG
     Row {
-        anchors.fill: parent
+        anchors { fill: parent; topMargin: 46 }
         spacing: 28
-        visible: music.mode === "genres"
+        visible: music.mode === "genres" && !music.searching
         NameList {
             id: genreCol
             width: 220
@@ -171,9 +204,9 @@ Item {
 
     // playlists: PLAYLIST | SONG
     Row {
-        anchors.fill: parent
+        anchors { fill: parent; topMargin: 46 }
         spacing: 28
-        visible: music.mode === "playlists"
+        visible: music.mode === "playlists" && !music.searching
         Item {
             id: playlistCol
             width: 220
