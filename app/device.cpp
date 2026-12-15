@@ -261,8 +261,33 @@ static void linkAlbums(ZuneDevice *m_dev, const QHash<QString, SentAlbum> &album
             albumId = zune_forge_album(m_dev, a.name.toUtf8().constData(), a.artist.toUtf8().constData(),
                                        a.genre.toUtf8().constData(), ids.data(), int(ids.size()));
         }
-        if (!albumId)
-            continue;
+        if (!albumId) {
+            // Making it didn't work (often: the Zune has it already, under the same name).
+            // Look again, by name alone, and add the songs to that one.
+            qWarning("zune: couldn't make album \"%s\" by %s: %s", qPrintable(a.name), qPrintable(a.artist),
+                     zune_get_error());
+            ZuneAlbumObject *again = nullptr;
+            int againCount = 0;
+            if (zune_get_albums_checked(m_dev, &again, &againCount) == 0) {
+                for (int j = 0; j < againCount && !albumId; ++j) {
+                    if (fromC(again[j].name).compare(a.name, Qt::CaseInsensitive) != 0)
+                        continue;
+                    QVector<uint32_t> all(again[j].track_ids, again[j].track_ids + again[j].track_count);
+                    for (uint32_t id : std::as_const(a.ids))
+                        if (!all.contains(id))
+                            all.append(id);
+                    if (zune_rewire_album(m_dev, again[j].album_id, fromC(again[j].name).toUtf8().constData(),
+                                          fromC(again[j].artist).toUtf8().constData(), all.data(), int(all.size())) == 0)
+                        albumId = again[j].album_id;
+                }
+                zune_free_albums(again, againCount);
+            }
+            if (!albumId) {
+                qWarning("zune: %d songs of \"%s\" are left with no album; they'll be fixed next time",
+                         int(a.ids.size()), qPrintable(a.name));
+                continue;
+            }
+        }
         if (const uint32_t aid = artistId(a.artist))
             zune_link_artist(m_dev, albumId, aid);
         // Album art, sized for this Zune (240x240 on the Zune 30).

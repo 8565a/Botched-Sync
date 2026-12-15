@@ -1396,6 +1396,8 @@ Window {
                                  + (sent > 0 ? " They're on it with their albums." : ""))
                 return
             }
+            // Anything this sync left with no album ("Unknown Album" on the Zune): fix it now.
+            if (sent > 0) { root.albumsFixedThisConnection = false; Qt.callLater(root.fixZuneAlbums) }
             if (quiet && failed === 0) return   // automatic sync: only speak up about problems
             var parts = []
             if (sent > 0) parts.push(sent + (sent === 1 ? " song" : " songs") + " sent")
