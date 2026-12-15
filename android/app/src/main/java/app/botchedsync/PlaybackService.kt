@@ -32,7 +32,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(RelayDataSource.Factory()))
+            .setMediaSourceFactory(ProgressiveMediaSource.Factory(RoutingDataSource.Factory(this)))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 true,
@@ -74,6 +74,10 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) Pods.ended(player.currentMediaItem?.mediaId)
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) skips = 0
                 Party.hostChanged()
@@ -113,6 +117,8 @@ class PlaybackService : MediaSessionService() {
                 }
             } catch (_: Exception) {
             }
+            // podcasts: keep the spot, mark played near the end, count listening for sats streaming
+            Pods.tick(player.currentMediaItem?.mediaId, player.currentPosition, player.duration, player.isPlaying)
             handler.postDelayed(this, 3000)
         }
     }

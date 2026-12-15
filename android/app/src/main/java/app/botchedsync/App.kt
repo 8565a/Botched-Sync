@@ -10,6 +10,7 @@ class App : Application() {
         super.onCreate()
         Repo.init(this)
         ZuneUsb.init(this)   // testing builds only: a Zune on the USB port
+        Pods.init(this)
     }
 }
 

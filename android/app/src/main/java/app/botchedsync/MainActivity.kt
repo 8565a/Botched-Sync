@@ -61,6 +61,7 @@ class PlayerConn {
 
     fun play(songs: List<Song>, start: Int = 0, shuffled: Boolean = false) {
         val c = controller ?: return
+        if (speed != 1f) setPlaybackSpeed(1f)   // music plays at normal speed
         if (songs.isEmpty()) return
         songs.forEach { songsById[it.key] = it }
         // Shuffle here rather than with the player's shuffle mode: a mixed-up list played in order.
@@ -82,6 +83,45 @@ class PlayerConn {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             c.play()
         }
+    }
+
+    var speed by mutableStateOf(1f)
+
+    /** A podcast episode: streams from its address, or plays the phone's download; starts where you left off. */
+    fun playPodcast(ep: PodEpisode, show: PodShow?) {
+        val c = controller ?: return
+        val local = Pods.localFile(ep.guid)
+        val uri = local?.let { Uri.fromFile(it) } ?: Uri.parse(ep.url)
+        val meta = MediaMetadata.Builder()
+            .setTitle(ep.title)
+            .setArtist(show?.title ?: "")
+            .setAlbumTitle(show?.title ?: "")
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+        if (ep.image.startsWith("http")) meta.setArtworkUri(Uri.parse(ep.image))
+        val item = MediaItem.Builder()
+            .setMediaId(ep.mediaId)
+            .setUri(uri)
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
+            .setMediaMetadata(meta.build())
+            .build()
+        queue = emptyList()
+        c.shuffleModeEnabled = false
+        val start = Pods.positions.value[ep.guid] ?: 0L
+        c.setMediaItems(listOf(item), 0, if (ep.ms > 0 && start > ep.ms - 30_000) 0L else start)
+        c.setPlaybackSpeed(speed)
+        c.prepare()
+        c.play()
+    }
+
+    fun setPlaybackSpeed(s: Float) {
+        speed = s
+        controller?.setPlaybackSpeed(s)
+    }
+
+    fun seekBy(ms: Long) {
+        val c = controller ?: return
+        c.seekTo((c.currentPosition + ms).coerceIn(0, if (c.duration > 0) c.duration else Long.MAX_VALUE))
     }
 
     fun next() = controller?.seekToNextMediaItem()

@@ -166,6 +166,15 @@ QString FriendSync::newGroupCode() const
     return code;
 }
 
+QStringList FriendSync::onlinePhones() const
+{
+    QStringList out;
+    for (auto it = m_friends.cbegin(); it != m_friends.cend(); ++it)
+        if (it->phone && it->online)
+            out << it.key();
+    return out;
+}
+
 QString FriendSync::pairingCode() const
 {
     if (m_server.isEmpty() || m_group.size() < 8)
@@ -177,6 +186,7 @@ QString FriendSync::pairingCode() const
         q.addQueryItem(QStringLiteral("p"), m_password);
     if (!m_name.isEmpty())
         q.addQueryItem(QStringLiteral("n"), m_name);
+    q.addQueryItem(QStringLiteral("i"), m_myId);   // this computer: the phone syncs its podcasts with it
     const QString text = QStringLiteral("botched://pair?") + q.toString(QUrl::FullyEncoded);
     const auto modules = qr::encode(text.toStdString());
     if (modules.empty())
@@ -523,6 +533,10 @@ void FriendSync::onText(const QString &text)
 
     if (t.startsWith(QLatin1String("party-"))) {   // listen party: handled in listenparty.cpp
         emit partyMessage(m);
+        return;
+    }
+    if (t.startsWith(QLatin1String("pod-"))) {     // your phone's podcasts: handled in phonepodcasts.cpp
+        emit podMessage(m);
         return;
     }
     if (t.startsWith(QLatin1String("watch-"))) {   // watch party: handled in watchparty.cpp

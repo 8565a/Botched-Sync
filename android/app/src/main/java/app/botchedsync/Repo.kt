@@ -164,12 +164,21 @@ object Repo {
     }
 
     /** botched://pair?s=server&g=group&p=password&n=name, from the code on the computer's settings page. */
+    /** The computer this phone belongs to (its podcasts show here). From the pairing code, or picked in settings. */
+    fun ownerId(): String = prefs.getString("owner", "") ?: ""
+
+    fun setOwner(id: String) {
+        prefs.edit().putString("owner", id).apply()
+        main.post { Pods.connected() }
+    }
+
     fun pairFrom(text: String): Boolean {
         val uri = android.net.Uri.parse(text.trim())
         if (uri.scheme != "botched" || uri.host != "pair") return false
         val server = uri.getQueryParameter("s") ?: return false
         val group = uri.getQueryParameter("g") ?: return false
         val name = uri.getQueryParameter("n")?.takeIf { it.isNotBlank() }?.let { "$it's phone" } ?: "phone"
+        setOwner(uri.getQueryParameter("i") ?: "")   // the computer that showed the code: podcasts sync with it
         configure(server, group, uri.getQueryParameter("p") ?: "", name)
         return true
     }
@@ -295,6 +304,7 @@ object Repo {
                 }
                 updateStatus()
                 sendProfile("*")
+                main.post { Pods.connected() }
                 return
             }
             "join" -> {
@@ -306,6 +316,7 @@ object Repo {
                 }
                 updateStatus()
                 sendProfile(id)
+                main.post { Pods.peerOnline(id) }
                 return
             }
             "leave" -> {
@@ -328,6 +339,10 @@ object Repo {
         if (from.isEmpty()) return
         if (t.startsWith("party-")) {
             main.post { Party.onMessage(m) }
+            return
+        }
+        if (t.startsWith("pod-")) {
+            main.post { Pods.onMessage(m) }
             return
         }
         when (t) {

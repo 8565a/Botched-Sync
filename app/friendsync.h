@@ -100,6 +100,10 @@ public:
     void sendMessage(const QJsonObject &o, const QString &to) { sendJson(o, to); }
     QString myId() const { return m_myId; }
     QString nameOf(const QString &id) const { return m_friends.value(id).name; }
+    bool isPhone(const QString &id) const { return m_friends.value(id).phone; }
+    bool isOnline(const QString &id) const { return m_friends.value(id).online; }
+    // Phones in the group that are online right now (their ids).
+    QStringList onlinePhones() const;
     QString localPath(const QString &key) const { return m_localByKey.value(key); }
     QString localArt(const QString &key) const { return m_localArt.value(key); }
     bool canSend() const;   // room in the send buffer (big transfers wait for it)
@@ -112,6 +116,7 @@ public:
 signals:
     void partyMessage(const QJsonObject &message);   // "party-…" messages
     void watchMessage(const QJsonObject &message);   // "watch-…" messages (watchparty.cpp)
+    void podMessage(const QJsonObject &message);     // "pod-…" messages from your phone (phonepodcasts.cpp)
     void peerLeft(const QString &id);
     void settingsChanged();
     void stateChanged();

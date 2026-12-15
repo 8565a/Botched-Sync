@@ -72,6 +72,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import app.botchedsync.Album
 import app.botchedsync.MusicLibrary
 import app.botchedsync.Party
+import app.botchedsync.Pods
 import app.botchedsync.Peer
 import app.botchedsync.PlayerConn
 import app.botchedsync.Repo
@@ -86,6 +87,9 @@ sealed class Screen {
     data object NowPlaying : Screen()
     data object Settings : Screen()
     data object Zune : Screen()
+    data class PodShowPage(val feed: String) : Screen()
+    data class PodEpisodePage(val guid: String) : Screen()
+    data object PodSearch : Screen()
 }
 
 /** Whether a song can be played right now, and how it's doing. */
@@ -135,9 +139,13 @@ fun BotchedApp(player: PlayerConn) {
                     is Screen.AlbumPage -> AlbumScreen(s.album, player, open)
                     is Screen.ArtistPage -> ArtistScreen(s.name, s.albums, open)
                     is Screen.PersonPage -> PersonScreen(s.id, open)
-                    Screen.NowPlaying -> NowPlayingScreen(player)
+                    Screen.NowPlaying ->
+                        if (player.currentKey?.startsWith("pod:") == true) PodNowPlaying(player, open) else NowPlayingScreen(player)
                     Screen.Settings -> SettingsScreen()
                     Screen.Zune -> ZuneScreen()
+                    is Screen.PodShowPage -> PodShowScreen(s.feed, open) { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+                    is Screen.PodEpisodePage -> PodEpisodeScreen(s.guid, player, open)
+                    Screen.PodSearch -> PodSearchScreen(open)
                 }
             }
             if (player.currentKey != null && stack.lastOrNull() != Screen.NowPlaying)
@@ -202,7 +210,7 @@ fun Home(player: PlayerConn, open: (Screen) -> Unit) {
     val lib by Repo.library.collectAsState()
     val status by Repo.status.collectAsState()
     val online by Repo.online.collectAsState()
-    val pages = listOf("music", "people", "saved")
+    val pages = listOf("music", "podcasts", "people", "saved")
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
@@ -229,7 +237,8 @@ fun Home(player: PlayerConn, open: (Screen) -> Unit) {
         HorizontalPager(pager, Modifier.weight(1f)) { page ->
             when (page) {
                 0 -> MusicPivot(lib, player, open)
-                1 -> PeoplePivot(open)
+                1 -> PodcastsPivot(open)
+                2 -> PeoplePivot(open)
                 else -> SavedPivot(lib, open)
             }
         }
@@ -458,7 +467,11 @@ fun MiniPlayer(player: PlayerConn, onOpen: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(album, Modifier.size(44.dp), px = 132)
+        if (player.currentKey?.startsWith("pod:") == true) {
+            val shows by Pods.shows.collectAsState()
+            val img = shows.firstNotNullOfOrNull { s -> s.episodes.firstOrNull { it.mediaId == player.currentKey } }?.image ?: ""
+            NetImage(img, Modifier.size(44.dp), px = 132, fallback = player.title)
+        } else Cover(album, Modifier.size(44.dp), px = 132)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(player.title.lowercase(), color = Z.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (player.buffering) "getting it..." else player.artist.lowercase(), color = Z.dim, fontSize = 12.sp,
@@ -617,6 +630,23 @@ fun SettingsScreen() {
                 }
             }
             Link("reconnect") { Repo.connect() }
+            Caption("podcasts", Modifier.padding(top = 20.dp))
+            val peers by Repo.peers.collectAsState()
+            val streamSats by Pods.streamSats.collectAsState()
+            val owner = remember(peers, s) { Pods.ownerId() }
+            Text("your computer: " + (if (owner.isEmpty()) "not picked" else Repo.nameOf(owner)), color = Z.text, fontSize = 16.sp)
+            Text("Podcasts sync with this computer: its shows, and played episodes both ways. Tap one to change it.",
+                color = Z.dim, fontSize = 13.sp)
+            peers.values.filter { !it.phone && it.id != owner }.forEach { p ->
+                Link("use ${p.name.ifBlank { "someone" }}") { Repo.setOwner(p.id) }
+            }
+            Link(if (streamSats) "streaming sats while you listen: on" else "streaming sats while you listen: off") {
+                Pods.setStreamSats(!streamSats)
+            }
+            Text("Uses the sats-a-minute and wallet set in Botched Sync on the computer (0 there means off).",
+                color = Z.dim, fontSize = 13.sp)
+            val podMb = remember(Pods.downloaded.collectAsState().value) { Pods.downloadedBytes() / (1024 * 1024) }
+            Text("downloaded episodes: $podMb MB (deleted once played)", color = Z.dim, fontSize = 13.sp)
             Caption("on this phone", Modifier.padding(top = 20.dp))
             Text("${saved.size} saved songs · $savedMb MB", color = Z.text, fontSize = 16.sp)
             Text("recently streamed: ${cached.size} songs · $cacheMb MB (up to 3 GB, oldest cleared first)", color = Z.dim, fontSize = 13.sp)
