@@ -215,6 +215,80 @@ static bool playsAsIs(const QString &path, const QString &ext, bool alwaysMp3)
     return true;
 }
 
+// Puts sent songs into albums (adding to the Zune's own album when it has one) and
+// links them to their artists, with album art. Used after each batch of songs, and
+// to fix songs that ended up with no album ("Unknown Album" on the Zune).
+struct SentAlbum { QString name, artist, genre, art; QVector<uint32_t> ids; };
+static void linkAlbums(ZuneDevice *m_dev, const QHash<QString, SentAlbum> &albums,
+                       const QHash<QString, QVector<uint32_t>> &byArtist, bool skipArt)
+{
+    // Artists: reuse the Zune's own artist entry when it has one.
+    QHash<QString, uint32_t> artistIds;
+    auto artistId = [&](const QString &name) -> uint32_t {
+        if (name.trimmed().isEmpty())
+            return 0;
+        const QString k = name.toLower();
+        if (!artistIds.contains(k))
+            artistIds.insert(k, zune_forge_artist(m_dev, name.toUtf8().constData()));
+        return artistIds.value(k);
+    };
+    for (auto it = byArtist.constBegin(); it != byArtist.constEnd(); ++it)
+        if (const uint32_t aid = artistId(it.key()))
+            for (uint32_t id : it.value())
+                zune_link_artist(m_dev, id, aid);
+
+    // Albums: add to the Zune's album if it already has it, otherwise make one.
+    ZuneAlbumObject *existing = nullptr;
+    int existingCount = 0;
+    const bool haveList = zune_get_albums_checked(m_dev, &existing, &existingCount) == 0;
+    for (const SentAlbum &a : albums) {
+        uint32_t albumId = 0;
+        for (int j = 0; haveList && j < existingCount; ++j) {
+            if (fromC(existing[j].name).compare(a.name, Qt::CaseInsensitive) == 0
+                && fromC(existing[j].artist).compare(a.artist, Qt::CaseInsensitive) == 0) {
+                QVector<uint32_t> all(existing[j].track_ids, existing[j].track_ids + existing[j].track_count);
+                for (uint32_t id : std::as_const(a.ids))
+                    if (!all.contains(id))
+                        all.append(id);
+                if (zune_rewire_album(m_dev, existing[j].album_id, a.name.toUtf8().constData(),
+                                      a.artist.toUtf8().constData(), all.data(), int(all.size())) == 0)
+                    albumId = existing[j].album_id;
+                break;
+            }
+        }
+        if (!albumId)
+            albumId = zune_forge_album(m_dev, a.name.toUtf8().constData(), a.artist.toUtf8().constData(),
+                                       a.genre.toUtf8().constData(), a.ids.data(), int(a.ids.size()));
+        if (!albumId)
+            continue;
+        if (const uint32_t aid = artistId(a.artist))
+            zune_link_artist(m_dev, albumId, aid);
+        // Album art, sized for this Zune (240x240 on the Zune 30).
+        if (skipArt)
+            continue;   // stopping: albums still get put together, pictures can come next time
+        const QString artPath = a.art.startsWith(QLatin1String("file:")) ? QUrl(a.art).toLocalFile() : a.art;
+        QImage img(artPath);
+        if (!artPath.isEmpty() && !img.isNull()) {
+            uint32_t mw = 0, mh = 0, mb = 0;
+            zune_get_brand_limits(m_dev, albumId, &mw, &mh, &mb);
+            const int side = int(mw && mh ? qMin(mw, mh) : 240);
+            img = img.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+            QByteArray jpeg;
+            for (int q = 90; q >= 50; q -= 10) {
+                jpeg.clear();
+                QBuffer buf(&jpeg);
+                buf.open(QIODevice::WriteOnly);
+                img.save(&buf, "JPG", q);
+                if (!mb || uint32_t(jpeg.size()) <= mb)
+                    break;
+            }
+            zune_brand(m_dev, albumId, reinterpret_cast<const uint8_t *>(jpeg.constData()), size_t(jpeg.size()));
+        }
+    }
+    if (existing)
+        zune_free_albums(existing, existingCount);
+}
+
 // ---- worker (device thread) ----
 
 void DeviceWorker::deleteTracks(const QVariantList &ids)
@@ -376,8 +450,7 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
     m_cancel = false;
     zune_clear_abort(m_dev);
 
-    struct Album { QString name, artist, genre, art; QVector<uint32_t> ids; };
-    QHash<QString, Album> albums;           // by album artist + album
+    QHash<QString, SentAlbum> albums;       // by album artist + album (this batch)
     QHash<QString, QVector<uint32_t>> byArtist;   // song artist -> its songs
 
     for (int i = 0; i < songs.size(); ++i) {
@@ -445,7 +518,7 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
         ++sent;
         byArtist[artist].append(id);
         if (!album.trimmed().isEmpty()) {
-            Album &a = albums[albumArtist.toLower() + QChar(0x1F) + album.toLower()];
+            SentAlbum &a = albums[albumArtist.toLower() + QChar(0x1F) + album.toLower()];
             if (a.ids.isEmpty()) {
                 a.name = album;
                 a.artist = albumArtist;
@@ -455,78 +528,23 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
                 a.art = s.value(QStringLiteral("art")).toString();
             a.ids.append(id);
         }
+        // Every 100 songs, put them into their albums and save, so a long sync that
+        // gets unplugged or stopped never leaves songs with no album.
+        if (sent % 100 == 0) {
+            emit statusChanged(QStringLiteral("putting the songs sent so far into albums..."));
+            linkAlbums(m_dev, albums, byArtist, false);
+            zune_finalize(m_dev);
+            albums.clear();
+            byArtist.clear();
+        }
     }
 
-    if (sent > 0) {
+    if (sent > 0 && (!albums.isEmpty() || !byArtist.isEmpty())) {
         if (m_cancel)
             zune_clear_abort(m_dev);   // the songs already sent still get their albums
         emit statusChanged(m_cancel ? QStringLiteral("stopping: putting the %1 songs already sent into albums...").arg(sent)
                                     : QStringLiteral("putting albums and artists together on your zune"));
-        // Artists: reuse the Zune's own artist entry when it has one.
-        QHash<QString, uint32_t> artistIds;
-        auto artistId = [&](const QString &name) -> uint32_t {
-            if (name.trimmed().isEmpty())
-                return 0;
-            const QString k = name.toLower();
-            if (!artistIds.contains(k))
-                artistIds.insert(k, zune_forge_artist(m_dev, name.toUtf8().constData()));
-            return artistIds.value(k);
-        };
-        for (auto it = byArtist.constBegin(); it != byArtist.constEnd(); ++it)
-            if (const uint32_t aid = artistId(it.key()))
-                for (uint32_t id : it.value())
-                    zune_link_artist(m_dev, id, aid);
-
-        // Albums: add to the Zune's album if it already has it, otherwise make one.
-        ZuneAlbumObject *existing = nullptr;
-        int existingCount = 0;
-        const bool haveList = zune_get_albums_checked(m_dev, &existing, &existingCount) == 0;
-        for (Album &a : albums) {
-            uint32_t albumId = 0;
-            for (int j = 0; haveList && j < existingCount; ++j) {
-                if (fromC(existing[j].name).compare(a.name, Qt::CaseInsensitive) == 0
-                    && fromC(existing[j].artist).compare(a.artist, Qt::CaseInsensitive) == 0) {
-                    QVector<uint32_t> all(existing[j].track_ids, existing[j].track_ids + existing[j].track_count);
-                    for (uint32_t id : std::as_const(a.ids))
-                        if (!all.contains(id))
-                            all.append(id);
-                    if (zune_rewire_album(m_dev, existing[j].album_id, a.name.toUtf8().constData(),
-                                          a.artist.toUtf8().constData(), all.data(), int(all.size())) == 0)
-                        albumId = existing[j].album_id;
-                    break;
-                }
-            }
-            if (!albumId)
-                albumId = zune_forge_album(m_dev, a.name.toUtf8().constData(), a.artist.toUtf8().constData(),
-                                           a.genre.toUtf8().constData(), a.ids.data(), int(a.ids.size()));
-            if (!albumId)
-                continue;
-            if (const uint32_t aid = artistId(a.artist))
-                zune_link_artist(m_dev, albumId, aid);
-            // Album art, sized for this Zune (240x240 on the Zune 30).
-            if (m_cancel)
-                continue;   // stopping: albums still get put together, pictures can come next time
-            const QString artPath = a.art.startsWith(QLatin1String("file:")) ? QUrl(a.art).toLocalFile() : a.art;
-            QImage img(artPath);
-            if (!artPath.isEmpty() && !img.isNull()) {
-                uint32_t mw = 0, mh = 0, mb = 0;
-                zune_get_brand_limits(m_dev, albumId, &mw, &mh, &mb);
-                const int side = int(mw && mh ? qMin(mw, mh) : 240);
-                img = img.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
-                QByteArray jpeg;
-                for (int q = 90; q >= 50; q -= 10) {
-                    jpeg.clear();
-                    QBuffer buf(&jpeg);
-                    buf.open(QIODevice::WriteOnly);
-                    img.save(&buf, "JPG", q);
-                    if (!mb || uint32_t(jpeg.size()) <= mb)
-                        break;
-                }
-                zune_brand(m_dev, albumId, reinterpret_cast<const uint8_t *>(jpeg.constData()), size_t(jpeg.size()));
-            }
-        }
-        if (existing)
-            zune_free_albums(existing, existingCount);
+        linkAlbums(m_dev, albums, byArtist, m_cancel);
         { if (m_cancel) zune_clear_abort(m_dev); zune_finalize(m_dev); }
     }
     if (m_cancel)
@@ -534,6 +552,66 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
     emit songsSent(sent, failed, problem);
     emit statusChanged(QStringLiteral("reading your zune..."));
     readDevice();
+}
+
+void DeviceWorker::fixAlbums(const QVariantList &songs)
+{
+    if (!m_dev) {
+        emit albumsFixed(0);
+        return;
+    }
+    m_cancel = false;
+    zune_clear_abort(m_dev);
+    emit statusChanged(QStringLiteral("checking for songs with no album..."));
+    // Only songs that no album on the Zune holds yet.
+    QSet<uint32_t> inAlbum;
+    {
+        ZuneAlbumObject *existing = nullptr;
+        int count = 0;
+        if (zune_get_albums_checked(m_dev, &existing, &count) != 0) {
+            emit albumsFixed(0);   // can't tell which songs need it; try next time
+            return;
+        }
+        for (int j = 0; j < count; ++j)
+            for (uint32_t k = 0; k < existing[j].track_count; ++k)
+                inAlbum.insert(existing[j].track_ids[k]);
+        if (existing)
+            zune_free_albums(existing, count);
+    }
+    QHash<QString, SentAlbum> albums;
+    QHash<QString, QVector<uint32_t>> byArtist;
+    for (const QVariant &v : songs) {
+        const QVariantMap s = v.toMap();
+        const uint32_t id = uint32_t(s.value(QStringLiteral("id")).toUInt());
+        if (inAlbum.contains(id))
+            continue;
+        const QString album = s.value(QStringLiteral("album")).toString();
+        QString albumArtist = s.value(QStringLiteral("albumArtist")).toString();
+        if (albumArtist.isEmpty()) albumArtist = s.value(QStringLiteral("artist")).toString();
+        if (!id || album.trimmed().isEmpty())
+            continue;
+        SentAlbum &a = albums[albumArtist.toLower() + QChar(0x1F) + album.toLower()];
+        if (a.ids.isEmpty()) {
+            a.name = album;
+            a.artist = albumArtist;
+            a.genre = s.value(QStringLiteral("genre")).toString();
+            a.art = s.value(QStringLiteral("art")).toString();
+        }
+        a.ids.append(id);
+        byArtist[s.value(QStringLiteral("artist")).toString()].append(id);
+    }
+    int fixed = 0;
+    for (const SentAlbum &a : std::as_const(albums))
+        fixed += int(a.ids.size());
+    if (fixed > 0) {
+        linkAlbums(m_dev, albums, byArtist, false);
+        zune_finalize(m_dev);
+    }
+    if (fixed > 0) {
+        emit statusChanged(QStringLiteral("reading your zune..."));
+        readDevice();
+    }
+    emit albumsFixed(fixed);
 }
 
 void DeviceWorker::sendPodcasts(const QVariantList &episodes, const QHash<QString, QByteArray> &art)
@@ -1209,6 +1287,10 @@ Device::Device(QObject *parent)
         setBusy(false);
         emit songsSent(sent, failed, m_alreadyOn, message);
     });
+    connect(m_worker, &DeviceWorker::albumsFixed, this, [this](int count) {
+        setBusy(false);
+        emit albumsFixed(count);
+    });
     connect(m_worker, &DeviceWorker::playCountsRead, this, [this](const QVariantList &songs) {
         setBusy(false);
         emit playCountsRead(songs);
@@ -1384,6 +1466,15 @@ void Device::sendVideo(const QString &path, const QVariantMap &item, bool remove
         }
         go(jpeg);
     });
+}
+
+void Device::fixAlbums(const QVariantList &songs)
+{
+    if (m_busy || !m_connected || songs.isEmpty())
+        return;
+    setBusy(true);
+    DeviceWorker *w = m_worker;
+    QMetaObject::invokeMethod(w, [w, songs] { w->fixAlbums(songs); }, Qt::QueuedConnection);
 }
 
 void Device::readPlayCounts()

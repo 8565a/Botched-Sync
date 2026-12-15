@@ -728,7 +728,19 @@ Window {
             }
             library.settleZuneRemovals(device.songs)
         }
+        if (fixZuneAlbums()) return
         Qt.callLater(root.tryAutoSync)
+    }
+    // Songs on the Zune showing "Unknown Album" (from a sync that got cut off):
+    // put them in their albums, once each time it's plugged in.
+    property bool albumsFixedThisConnection: false
+    function fixZuneAlbums() {
+        if (albumsFixedThisConnection || device.songs.length === 0) return false
+        albumsFixedThisConnection = true
+        const fixes = library.albumRepairs(device.songs)
+        if (fixes.length === 0) return false
+        device.fixAlbums(fixes)      // onAlbumsFixed carries on with the rest
+        return true
     }
 
     // ---- music sync (Settings → zune → music sync) ----
@@ -743,6 +755,7 @@ Window {
         podcastsSyncedThisConnection = true
         finishedCheckedThisConnection = true
         playsReadThisConnection = true
+        albumsFixedThisConnection = true
         device.cancel()
     }
     function tryAutoSync() {
@@ -1033,6 +1046,9 @@ Window {
                                  deleted + " deleted, " + failed + " couldn't be removed from your Zune.")
             Qt.callLater(root.zuneConnected)   // after finished podcasts come off: the rest of the connect steps
         }
+        function onAlbumsFixed(count) {
+            Qt.callLater(root.zuneConnected)
+        }
         function onPlayCountsRead(songs) {
             if (songs.length > 0) playStats.zuneCounts(device.info.name || "zune", songs)
             Qt.callLater(root.zuneConnected)
@@ -1071,7 +1087,7 @@ Window {
         }
         function onConnectedChanged() {
             if (device.connected) { root.musicSyncPending = true; Qt.callLater(root.zuneConnected) }
-            else { root.importCheckedThisConnection = false; root.removalsCheckedThisConnection = false; root.finishedCheckedThisConnection = false; root.podcastsSyncedThisConnection = false; root.zuneStopped = false; root.playsReadThisConnection = false }
+            else { root.importCheckedThisConnection = false; root.removalsCheckedThisConnection = false; root.finishedCheckedThisConnection = false; root.podcastsSyncedThisConnection = false; root.zuneStopped = false; root.playsReadThisConnection = false; root.albumsFixedThisConnection = false }
         }
         function onSongsCopied(copied, failed, folder) {
             library.rescan()

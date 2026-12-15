@@ -48,6 +48,9 @@ public slots:
     void sendAudiobooks(const QVariantList &parts);
     // How many times each song was played on the Zune (song maps + plays).
     void readPlayCounts(const QVariantList &songs);
+    // Songs on the Zune that aren't in any album ("Unknown Album"): { id, artist,
+    // album, albumArtist, genre, art } from your collection; puts them in their albums.
+    void fixAlbums(const QVariantList &songs);
 
 signals:
     void tracksDeleted(const QVariantList &deletedIds, int failed);
@@ -57,6 +60,7 @@ signals:
     void songsSent(int sent, int failed, const QString &message);
     void mediaSent(const QString &kind, int sent, int failed, int already, const QString &message);
     void playCountsRead(const QVariantList &songs);
+    void albumsFixed(int count);
     // other: {videos, photos, podcasts, audiobooks} lists
     void attached(const QVariantMap &info, const QVariantList &songs, const QVariantMap &other);
     void detached();
@@ -124,6 +128,8 @@ public:
     Q_INVOKABLE void sendAudiobooks(const QVariantList &parts);
     // The Zune's play count for every song (for "your year"); answers with playCountsRead.
     Q_INVOKABLE void readPlayCounts();
+    // Put songs that show "Unknown Album" on the Zune into their albums (see library.albumRepairs).
+    Q_INVOKABLE void fixAlbums(const QVariantList &songs);
 
 signals:
     void connectedChanged();
@@ -139,6 +145,7 @@ signals:
     // kind: "podcasts" | "audiobooks"
     void mediaSent(const QString &kind, int sent, int failed, int already, const QString &message);
     void playCountsRead(const QVariantList &songs);   // song maps + plays; empty if stopped
+    void albumsFixed(int count);
 
 private:
     QThread m_thread;

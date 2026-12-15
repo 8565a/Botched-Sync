@@ -2331,6 +2331,52 @@ bool Library::hasSong(const QString &title, const QString &artist) const
     return m_identities.contains(songIdentity(title, artist));
 }
 
+QVariantList Library::albumRepairs(const QVariantList &deviceSongs) const
+{
+    QHash<QString, QVector<const Track *>> byIdentity;
+    byIdentity.reserve(int(m_tracks.size()));
+    for (const Track &t : m_tracks) {
+        if (t.album.trimmed().isEmpty())
+            continue;
+        byIdentity[songIdentity(t.title, t.artist)].append(&t);
+        if (!t.albumArtist.isEmpty() && t.albumArtist.compare(t.artist, Qt::CaseInsensitive) != 0)
+            byIdentity[songIdentity(t.title, t.albumArtist)].append(&t);
+    }
+    QVariantList out;
+    for (const QVariant &v : deviceSongs) {
+        const QVariantMap s = v.toMap();
+        const uint id = s.value(QStringLiteral("id")).toUInt();
+        if (!id)
+            continue;
+        const auto hit = byIdentity.constFind(songIdentity(s.value(QStringLiteral("title")).toString(),
+                                                           s.value(QStringLiteral("artist")).toString()));
+        if (hit == byIdentity.constEnd())
+            continue;
+        // Same song on more than one album: the one whose name or track number matches.
+        const QString zAlbum = s.value(QStringLiteral("album")).toString();
+        const int zTrack = s.value(QStringLiteral("trackNo")).toInt();
+        const Track *best = hit->first();
+        int bestScore = -1;
+        for (const Track *t : *hit) {
+            const int score = (t->album.compare(zAlbum, Qt::CaseInsensitive) == 0 ? 2 : 0)
+                            + (zTrack && t->trackNo == zTrack ? 1 : 0);
+            if (score > bestScore) {
+                best = t;
+                bestScore = score;
+            }
+        }
+        QVariantMap r;
+        r.insert(QStringLiteral("id"), id);
+        r.insert(QStringLiteral("artist"), best->artist);
+        r.insert(QStringLiteral("album"), best->album);
+        r.insert(QStringLiteral("albumArtist"), best->albumArtist.isEmpty() ? best->artist : best->albumArtist);
+        r.insert(QStringLiteral("genre"), best->genre);
+        r.insert(QStringLiteral("art"), best->art);
+        out.append(r);
+    }
+    return out;
+}
+
 bool Library::wasDeleted(const QString &title, const QString &artist) const
 {
     return !m_deleted.isEmpty() && m_deleted.contains(songIdentity(title, artist));

@@ -192,6 +192,9 @@ public:
     // Songs whose title has track numbers stuck on the front ("08 - 08 - Song",
     // or "08 - Song" on track 8), and fixing their title tags. Returns how many.
     Q_INVOKABLE int numberedTitles() const;
+    // For songs on the Zune (device.songs): the album each belongs in, from your
+    // collection — { id, artist, album, albumArtist, genre, art } — for device.fixAlbums.
+    Q_INVOKABLE QVariantList albumRepairs(const QVariantList &deviceSongs) const;
     Q_INVOKABLE int fixNumberedTitles();
     Q_INVOKABLE QVariantMap fileInfo(const QString &path) const;
     // Songs like this one (same artist and genre), shuffled, seed first.
