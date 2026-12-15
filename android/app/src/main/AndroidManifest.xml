@@ -7,11 +7,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- testing builds: a Zune plugged into the phone (not needed to install) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <application
         android:name=".App"
         android:icon="@mipmap/ic_launcher"
-        android:label="Botched Sync"
+        android:label="${appLabel}"
         android:theme="@style/Theme.Botched"
         android:supportsRtl="true">
 
@@ -30,6 +32,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Testing builds: plugging in a Zune offers to open Botched Sync (and remembers
+             the answer). Turned off in the regular build (zuneUsb placeholder). -->
+        <activity-alias
+            android:name=".ZuneAttached"
+            android:targetActivity=".MainActivity"
+            android:enabled="${zuneUsb}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/zune_usb" />
+        </activity-alias>
 
         <service
             android:name=".PlaybackService"

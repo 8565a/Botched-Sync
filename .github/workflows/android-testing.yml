@@ -1,0 +1,78 @@
+# Botched Sync for Android, testing build: syncing a Zune plugged into the phone's
+# USB port. It installs next to the regular app (as "Botched Sync testing") and goes
+# to its own release, "android-testing", apart from android-latest.
+#   - by itself on every push to main that changes android/
+#   - or from the Actions tab -> "Android testing build" -> Run workflow
+name: Android testing build
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android-testing.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # for the android-testing release
+
+concurrency:
+  group: android-testing
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      # libzune and libusb are built into the app (android/app/src/main/cpp)
+      - name: Get libzune and libusb
+        run: |
+          git clone --depth 1 https://github.com/badgeromen/libzune.git "$RUNNER_TEMP/libzune"
+          git clone --depth 1 --branch v1.0.27 https://github.com/libusb/libusb.git "$RUNNER_TEMP/libusb"
+          echo "LIBZUNE_DIR=$RUNNER_TEMP/libzune" >> "$GITHUB_ENV"
+          echo "LIBUSB_DIR=$RUNNER_TEMP/libusb" >> "$GITHUB_ENV"
+
+      # same key as the regular app (see android.yml); without it each build gets a new key
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/botched.keystore"
+            echo "BOTCHED_KEYSTORE=$RUNNER_TEMP/botched.keystore" >> "$GITHUB_ENV"
+            echo "BOTCHED_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key in the repo secrets: this build uses a throwaway key."
+          fi
+
+      - name: Build
+        run: gradle -p android assembleRelease -PzuneUsb=true --stacktrace
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/BotchedSync-testing-${GITHUB_RUN_NUMBER}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BotchedSync-android-testing
+          path: dist/*.apk
+
+      - name: Update the android-testing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-testing --yes --cleanup-tag || true
+          gh release create android-testing dist/*.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Botched Sync for Android: testing (Zune over USB)" \
+            --notes "Testing build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA::7}: sync a Zune plugged into the phone (USB-C OTG adapter + Zune cable). Installs next to the regular app as Botched Sync testing; needs Android 9 or newer. You'll need your Zune keys file (.mtpz-data) from your computer: copy it to the phone and pick it on the app's zune page. Sends the songs saved on the phone that the Zune can play (MP3, AAC/M4A, WMA). Early: expect rough edges."

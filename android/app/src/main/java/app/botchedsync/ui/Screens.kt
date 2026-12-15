@@ -2,6 +2,9 @@
 // License: GPL-3.0-or-later
 package app.botchedsync.ui
 
+import app.botchedsync.BuildConfig
+import app.botchedsync.ZuneUsb
+
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -82,6 +85,7 @@ sealed class Screen {
     data class PersonPage(val id: String) : Screen()
     data object NowPlaying : Screen()
     data object Settings : Screen()
+    data object Zune : Screen()
 }
 
 /** Whether a song can be played right now, and how it's doing. */
@@ -133,6 +137,7 @@ fun BotchedApp(player: PlayerConn) {
                     is Screen.PersonPage -> PersonScreen(s.id, open)
                     Screen.NowPlaying -> NowPlayingScreen(player)
                     Screen.Settings -> SettingsScreen()
+                    Screen.Zune -> ZuneScreen()
                 }
             }
             if (player.currentKey != null && stack.lastOrNull() != Screen.NowPlaying)
@@ -203,6 +208,11 @@ fun Home(player: PlayerConn, open: (Screen) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Caption("botched sync", Modifier.weight(1f))
+            if (BuildConfig.ZUNE_USB) {
+                val zune by ZuneUsb.state.collectAsState()
+                Text("zune", Modifier.clickable { open(Screen.Zune) }.padding(8.dp),
+                    color = if (zune.connected) Z.orange else Z.dim, fontSize = 13.sp)
+            }
             Text("settings", Modifier.clickable { open(Screen.Settings) }.padding(8.dp), color = Z.dim, fontSize = 13.sp)
         }
         Row(Modifier.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {

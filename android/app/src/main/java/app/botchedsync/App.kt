@@ -9,6 +9,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Repo.init(this)
+        ZuneUsb.init(this)   // testing builds only: a Zune on the USB port
     }
 }
 

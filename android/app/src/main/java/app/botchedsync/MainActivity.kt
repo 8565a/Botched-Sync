@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        ZuneUsb.look()   // testing builds: a Zune plugged in while away
         Repo.reconnectIfNeeded()
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         val f = MediaController.Builder(this, token).buildAsync()

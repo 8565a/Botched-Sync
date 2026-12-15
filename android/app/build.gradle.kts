@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Testing build with Zune syncing over USB: gradle -PzuneUsb=true (the android-testing
+// workflow). It installs next to the regular app ("Botched Sync testing") and needs
+// Android 9 or newer. The regular build has none of the native part.
+val zuneUsb = (project.findProperty("zuneUsb") as String?) == "true"
+
 android {
     namespace = "app.botchedsync"
     compileSdk = 35
@@ -14,6 +19,28 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0-alpha." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        buildConfigField("boolean", "ZUNE_USB", zuneUsb.toString())
+        manifestPlaceholders["zuneUsb"] = zuneUsb.toString()
+        manifestPlaceholders["appLabel"] = if (zuneUsb) "Botched Sync testing" else "Botched Sync"
+        if (zuneUsb) {
+            applicationId = "app.botchedsync.testing"
+            minSdk = 28   // libzune needs posix_spawn
+            versionName += "-zune"
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DZUNE_JNI_CLASS=" + namespace!!.replace('.', '/') + "/ZuneNative"
+                }
+            }
+        }
+    }
+    if (zuneUsb) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
     }
 
     // Signed with the key in BOTCHED_KEYSTORE (made by the build if it's missing).
@@ -44,6 +71,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     lint {
         checkReleaseBuilds = false
