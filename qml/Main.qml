@@ -624,11 +624,18 @@ Window {
         return items
     }
     function podcastShowMenu(show) {
-        return [
+        const eps = podcasts.episodes(show.feedUrl)
+        const downloaded = eps.filter(function(e) { return e.downloaded })
+        var items = [
             { text: "Refresh", action: function() { podcasts.refresh(show.feedUrl) } },
-            { separator: true },
-            { text: "Unsubscribe", action: function() { root.confirmUnsubscribe(show) } }
+            { text: downloaded.length === 1 ? "Send to Zune" : "Send " + downloaded.length + " downloaded to Zune",
+              enabled: downloaded.length > 0, action: function() { root.sendPodcastsToZune(downloaded) } },
+            { separator: true }
         ]
+        if (downloaded.length > 0)
+            items.push({ text: "Delete downloads", action: function() { root.confirmDeleteEpisodes(show, downloaded) } })
+        items.push({ text: "Remove podcast", action: function() { root.confirmUnsubscribe(show) } })
+        return items
     }
     function promptAddPodcast() {
         openDialog(promptDialog, {
@@ -638,12 +645,21 @@ Window {
             onAccept: function(text) { podcasts.addPodcast(text) }
         })
     }
+    // Remove a podcast: unsubscribe, and its downloaded episodes go to the trash.
     function confirmUnsubscribe(show) {
+        const downloaded = podcasts.episodes(show.feedUrl).filter(function(e) { return e.downloaded })
         openDialog(confirmDialog, {
-            title: "unsubscribe from \"" + show.title + "\"?",
-            message: "No new episodes will download. Episodes you've already downloaded stay in your podcasts folder.",
-            confirmText: "unsubscribe",
-            onConfirm: function() { podcasts.unsubscribe(show.feedUrl) }
+            title: "remove \"" + show.title + "\"?",
+            message: "You're unsubscribed, so no new episodes download"
+                     + (downloaded.length > 0 ? ", and its " + downloaded.length + " downloaded "
+                        + (downloaded.length === 1 ? "episode goes" : "episodes go") + " to your trash (you can get them back from there)." : ".")
+                     + " Episodes already on your Zune stay there until you delete them or finish them.",
+            confirmText: "remove podcast",
+            onConfirm: function() {
+                if (downloaded.length > 0)
+                    podcasts.deleteDownloads(show.feedUrl, downloaded.map(function(e) { return e.guid }))
+                podcasts.unsubscribe(show.feedUrl)
+            }
         })
     }
     function confirmDeleteEpisodes(show, list) {

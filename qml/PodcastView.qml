@@ -91,7 +91,20 @@ Item {
         onActivated: (t) => pv.selected = t.folder
         onContextMenu: (t, x, y) => {
             var s = podcasts.showByTitle(t.folder)
-            if (s.feedUrl !== undefined) root.showMenu(root.podcastShowMenu(s), x, y)
+            if (s.feedUrl !== undefined) {
+                root.showMenu(root.podcastShowMenu(s), x, y)
+            } else {
+                // a show that's only files in your podcasts folder
+                const files = Array.prototype.filter.call(library.mediaItems("podcasts"),
+                                                          function(it) { return it.group === t.folder })
+                root.showMenu([
+                    { text: "Open", action: function() { pv.selected = t.folder } },
+                    { text: files.length === 1 ? "Send to Zune" : "Send " + files.length + " to Zune",
+                      enabled: files.length > 0, action: function() { root.sendPodcastsToZune(files) } },
+                    { separator: true },
+                    { text: "Remove podcast", enabled: files.length > 0, action: function() { root.confirmDeleteFiles(files) } }
+                ], x, y)
+            }
         }
     }
 
@@ -148,7 +161,7 @@ Item {
                                 podcasts.download(pv.show.feedUrl, guids)
                             }
                         }
-                        LinkText { text: "unsubscribe"; onClicked: root.confirmUnsubscribe(pv.show) }
+                        LinkText { text: "remove podcast"; onClicked: root.confirmUnsubscribe(pv.show) }
                     }
                 }
             }
