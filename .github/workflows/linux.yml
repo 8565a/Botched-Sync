@@ -65,4 +65,5 @@ jobs:
               --title "$TITLE" \
               --notes "Botched Sync for Linux. Download the .AppImage, make it runnable (right-click > Properties > Allow executing, or chmod +x), and open it. Settings > about > \"add to app launcher\" puts it in your app menu. On some Arch installs AppImages need the fuse2 package."
           fi
-          gh release upload "$TAG" dist/*.AppImage --clobber
+          # the label is the commit it was built from: copies of the app compare it with their own
+          for f in dist/*.AppImage; do gh release upload "$TAG" "$f#$GITHUB_SHA" --clobber; done

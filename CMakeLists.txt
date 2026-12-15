@@ -143,7 +143,13 @@ qt_add_resources(zunesync "qml"
 )
 # When this copy was built (the AppImage updater compares it with GitHub's newest build).
 string(TIMESTAMP BOTCHED_BUILD_TIME "%Y-%m-%dT%H:%M:%SZ" UTC)
-target_compile_definitions(zunesync PRIVATE BOTCHED_BUILD_TIME="${BOTCHED_BUILD_TIME}")
+# ...and which commit it was built from (GitHub's builds label the AppImage with it).
+set(BOTCHED_COMMIT "$ENV{GITHUB_SHA}")
+if(NOT BOTCHED_COMMIT)
+    execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                    OUTPUT_VARIABLE BOTCHED_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+target_compile_definitions(zunesync PRIVATE BOTCHED_BUILD_TIME="${BOTCHED_BUILD_TIME}" BOTCHED_COMMIT="${BOTCHED_COMMIT}")
 
 target_link_libraries(zunesync PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Network Qt6::OpenGL Qt6::WebSockets

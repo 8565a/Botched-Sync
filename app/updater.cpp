@@ -17,6 +17,9 @@
 #ifndef BOTCHED_BUILD_TIME
 #define BOTCHED_BUILD_TIME ""
 #endif
+#ifndef BOTCHED_COMMIT
+#define BOTCHED_COMMIT ""
+#endif
 #ifndef BOTCHED_UPDATE_REPO
 #define BOTCHED_UPDATE_REPO "8565a/Botched-Sync"
 #endif
@@ -98,7 +101,7 @@ void Updater::check()
             return;
         }
         // the newest AppImage in any release (pre-releases too)
-        QString url, name;
+        QString url, name, label;
         QDateTime newest;
         for (const QJsonValue &rv : QJsonDocument::fromJson(reply->readAll()).array()) {
             const QJsonObject r = rv.toObject();
@@ -114,15 +117,31 @@ void Updater::check()
                     newest = when;
                     url = a.value(QStringLiteral("browser_download_url")).toString();
                     name = n;
+                    label = a.value(QStringLiteral("label")).toString().trimmed();   // the commit it was built from
                 }
             }
         }
-        const QDateTime mine = installedTime();
-        // 30 minutes of slack: a build is uploaded a little after it's made
-        if (url.isEmpty() || (mine.isValid() && newest <= mine.addSecs(30 * 60))) {
+        if (url.isEmpty()) {
+            set(QStringLiteral("up to date"), QStringLiteral("there's no AppImage on the Releases page yet"));
+            return;
+        }
+        // Builds are labelled with the commit they're from: a different one is newer
+        // (it's the newest upload). Older, unlabelled builds go by time instead.
+        QString mineCommit = QString::fromLatin1(BOTCHED_COMMIT);   // this copy's own commit
+        if (mineCommit.isEmpty())
+            mineCommit = QSettings().value(QStringLiteral("update/commit")).toString();
+        bool newer;
+        if (label.size() >= 7 && !mineCommit.isEmpty())
+            newer = !mineCommit.startsWith(label) && !label.startsWith(mineCommit);
+        else {
+            const QDateTime mine = installedTime();
+            newer = !mine.isValid() || newest > mine.addSecs(5 * 60);   // an upload comes a few minutes after its build
+        }
+        if (!newer) {
             set(QStringLiteral("up to date"), QStringLiteral("you have the newest version"));
             return;
         }
+        m_newCommit = label;
         download(url, name, newest);
     });
 }
@@ -171,6 +190,8 @@ void Updater::download(const QString &url, const QString &name, const QDateTime 
             return;
         }
         QSettings().setValue(QStringLiteral("update/installed"), when);
+        if (!m_newCommit.isEmpty())
+            QSettings().setValue(QStringLiteral("update/commit"), m_newCommit);
         m_progress = 1;
         set(QStringLiteral("ready"), QStringLiteral("updated to %1: it starts the next time you open Botched Sync").arg(name));
     });

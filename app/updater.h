@@ -51,4 +51,5 @@ private:
     QTimer m_timer;
     QString m_state, m_detail;
     double m_progress = 0;
+    QString m_newCommit;   // label (commit) of the build being downloaded
 };
