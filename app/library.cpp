@@ -2241,6 +2241,21 @@ void Library::saveDeleted() const
     }
 }
 
+bool Library::hasSong(const QString &title, const QString &artist) const
+{
+    if (m_identitiesRev != m_revision) {
+        m_identities.clear();
+        m_identities.reserve(int(m_tracks.size()) * 2);
+        for (const Track &t : m_tracks) {
+            m_identities.insert(songIdentity(t.title, t.artist));
+            if (!t.albumArtist.isEmpty())
+                m_identities.insert(songIdentity(t.title, t.albumArtist));
+        }
+        m_identitiesRev = m_revision;
+    }
+    return m_identities.contains(songIdentity(title, artist));
+}
+
 bool Library::wasDeleted(const QString &title, const QString &artist) const
 {
     return !m_deleted.isEmpty() && m_deleted.contains(songIdentity(title, artist));

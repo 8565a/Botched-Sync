@@ -139,6 +139,9 @@ private:
     void rebuildLocal();
     bool wanted(const Remote &r, const Entry &e) const;
     bool deletedHere(const Entry &e) const;   // a song you deleted from your collection
+    // You have this song: the same file key, one that came from a friend, or the same
+    // song (title + artist) on any album in your collection.
+    bool haveSong(const Entry &e) const;
     void scheduleNext();
     void finishDownload(bool ok, const QString &why);
     void pumpUpload();

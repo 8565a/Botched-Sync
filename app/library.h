@@ -257,6 +257,9 @@ public:
     // Songs you deleted here (kept for good, unless the song comes back): friend
     // sync doesn't fetch or suggest them again. forgetDeleted: you asked for it again.
     Q_INVOKABLE bool wasDeleted(const QString &title, const QString &artist) const;
+    // Whether this song is in your collection on any album (same title and artist,
+    // whatever the spelling): friend sync doesn't fetch a second copy of it.
+    bool hasSong(const QString &title, const QString &artist) const;
     Q_INVOKABLE void forgetDeleted(const QString &title, const QString &artist);
     Q_INVOKABLE double freeSpace(const QString &folder) const;   // bytes free on that drive
 
@@ -330,6 +333,8 @@ private:
     QSet<QString> m_picks;         // "artist\x1f<name>", "album\x1f<artist>\x1f<album>", "song\x1f<path>"
     QString pickKey(const QString &kind, const QString &artist, const QString &album, const QString &path) const;
     void savePicks() const;
+    mutable QSet<QString> m_identities;   // songIdentity of every song (hasSong), rebuilt when the collection changes
+    mutable int m_identitiesRev = -1;
     QSet<QString> m_deleted;        // "title\x1fartist" of every song you deleted here (deleted-songs.json)
     void saveDeleted() const;
     QSet<QString> m_zuneRemovals;   // "title\x1fartist" of songs deleted here, still to come off the Zune

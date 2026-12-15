@@ -875,13 +875,23 @@ bool FriendSync::deletedHere(const Entry &e) const
                        || (!e.albumArtist.isEmpty() && m_library->wasDeleted(e.title, e.albumArtist)));
 }
 
+bool FriendSync::haveSong(const Entry &e) const
+{
+    return m_localByKey.contains(e.key) || m_received.contains(e.key)
+           || (!e.book && m_library->hasSong(e.title, e.artist));
+}
+
 bool FriendSync::wanted(const Remote &r, const Entry &e) const
 {
     if (r.mode == QLatin1String("off"))
         return false;
     if (deletedHere(e) && !r.picks.contains(e.key))
         return false;   // you deleted it: not again, unless you squirt that song yourself
-    if (m_localByKey.contains(e.key) || m_received.contains(e.key) || m_failed.contains(e.key))
+    if (m_failed.contains(e.key))
+        return false;
+    // already here, on this album or another one: no second copy, so duplicates you
+    // cleared out stay cleared
+    if (haveSong(e))
         return false;
     if (r.skipSongs.contains(e.key))
         return false;
@@ -1136,7 +1146,7 @@ QVariantList FriendSync::friends() const
             continue;   // phones only listen; they're not friends to sync with
         int missing = 0, want = 0;
         for (const Entry &e : r.songs) {
-            if (m_localByKey.contains(e.key) || m_received.contains(e.key) || deletedHere(e))
+            if (haveSong(e) || deletedHere(e))
                 continue;
             ++missing;
             if (wanted(r, e))
@@ -1212,7 +1222,7 @@ QVariantList FriendSync::friendAlbums(const QString &id) const
             a.insert(QStringLiteral("have"), 0);
         }
         a.insert(QStringLiteral("songs"), a.value(QStringLiteral("songs")).toInt() + 1);
-        if (m_localByKey.contains(e.key) || m_received.contains(e.key))
+        if (haveSong(e))
             a.insert(QStringLiteral("have"), a.value(QStringLiteral("have")).toInt() + 1);
     }
     for (const QString &k : std::as_const(order))
@@ -1235,7 +1245,7 @@ QVariantList FriendSync::friendSongs(const QString &id, const QString &album) co
         return out;
     // album "missing" = only the songs you don't have; "" = all of them, the ones you don't have first.
     const bool missingOnly = album == QLatin1String("missing");
-    auto haveIt = [this](const Entry &e) { return m_localByKey.contains(e.key) || m_received.contains(e.key); };
+    auto haveIt = [this](const Entry &e) { return haveSong(e); };
     QVector<const Entry *> rows;
     for (const Entry &e : it->songs)
         if (missingOnly ? (!haveIt(e) && !deletedHere(e)) : (album.isEmpty() || albumKey(e) == album))
@@ -1253,7 +1263,7 @@ QVariantList FriendSync::friendSongs(const QString &id, const QString &album) co
         return a->track < b->track;
     });
     for (const Entry *e : rows) {
-        const bool have = m_localByKey.contains(e->key) || m_received.contains(e->key);
+        const bool have = haveSong(*e);
         QString status;
         const bool deleted = !have && deletedHere(*e) && !it->picks.contains(e->key);
         if (have) status = QStringLiteral("you have it");
