@@ -1961,43 +1961,69 @@ QVariantList Library::findLive() const
 
 QVariantList Library::duplicatesIn(const QVariantList &songs) const
 {
-    // By name, and by album + track number + length (mangled titles); a clean,
-    // complete title is the one kept.
-    QHash<QString, QVariantList> by;
-    QStringList order;
-    QHash<QString, QString> nameKeyOfAudio;   // album|track|length -> the group it went in
-    for (const QVariant &v : songs) {
-        const QVariantMap s = v.toMap();
-        QString k = songIdentity(s.value(QStringLiteral("title")).toString(), s.value(QStringLiteral("artist")).toString());
-        const QString audio = normName(s.value(QStringLiteral("album")).toString()) + QChar(0x1F)
-                              + QString::number(s.value(QStringLiteral("trackNo")).toInt()) + QChar(0x1F)
-                              + s.value(QStringLiteral("length")).toString();
-        if (!by.contains(k) && nameKeyOfAudio.contains(audio))
-            k = nameKeyOfAudio.value(audio);
-        else if (!nameKeyOfAudio.contains(audio))
-            nameKeyOfAudio.insert(audio, k);
-        if (!by.contains(k))
-            order.append(k);
-        by[k].append(s);
+    // Copies on the Zune: the same song by name (title + artist, numbers and "(2)"s
+    // stuck on ignored), or on the same album with the same length where one title is
+    // mangled ("08 - 08 - …", "(2) (2") or cut off ("47361 Im Still" next to
+    // "47361 Im Still Fine"). The clean, complete title is the one kept.
+    const int n = int(songs.size());
+    QVector<QVariantMap> s(n);
+    QVector<QString> name(n), title(n);
+    QVector<bool> junk(n);
+    QVector<int> parent(n);
+    std::function<int(int)> root = [&](int i) { return parent[i] == i ? i : (parent[i] = root(parent[i])); };
+    QHash<QString, int> byName;
+    QHash<QString, QVector<int>> byAudio;   // album | length
+    for (int i = 0; i < n; ++i) {
+        s[i] = songs.at(i).toMap();
+        parent[i] = i;
+        title[i] = s[i].value(QStringLiteral("title")).toString();
+        name[i] = normName(strippedTitle(title[i]));
+        junk[i] = junkTitle(title[i]);
+        const QString id = songIdentity(title[i], s[i].value(QStringLiteral("artist")).toString());
+        auto it = byName.constFind(id);
+        if (it == byName.constEnd()) byName.insert(id, i); else parent[root(i)] = root(it.value());
+        const QString len = s[i].value(QStringLiteral("length")).toString();
+        if (!len.isEmpty())
+            byAudio[normName(s[i].value(QStringLiteral("album")).toString()) + QChar(0x1F) + len].append(i);
     }
-    for (auto it = by.begin(); it != by.end(); ++it)
-        std::stable_sort(it->begin(), it->end(), [](const QVariant &a, const QVariant &b) {
-            const QString x = a.toMap().value(QStringLiteral("title")).toString();
-            const QString y = b.toMap().value(QStringLiteral("title")).toString();
-            if (junkTitle(x) != junkTitle(y))
-                return !junkTitle(x);
-            return x.size() > y.size() && x.startsWith(y);
-        });
+    for (const QVector<int> &b : std::as_const(byAudio))
+        for (int x = 0; x < b.size(); ++x)
+            for (int y = x + 1; y < b.size(); ++y) {
+                const int a = b[x], c = b[y];
+                const bool related = name[a] == name[c] || junk[a] || junk[c]
+                                     || (!name[a].isEmpty() && !name[c].isEmpty()
+                                         && (name[a].startsWith(name[c]) || name[c].startsWith(name[a])));
+                if (related)
+                    parent[root(a)] = root(c);
+            }
+    QHash<int, QVector<int>> groups;
+    QVector<int> order;
+    for (int i = 0; i < n; ++i) {
+        const int r = root(i);
+        if (!groups.contains(r))
+            order.append(r);
+        groups[r].append(i);
+    }
     QVariantList out;
-    for (const QString &k : std::as_const(order)) {
-        const QVariantList &g = by[k];
+    for (int r : std::as_const(order)) {
+        QVector<int> g = groups.value(r);
         if (g.size() < 2)
             continue;
+        std::sort(g.begin(), g.end(), [&](int a, int b) {
+            if (junk[a] != junk[b])
+                return !junk[a];                       // a clean title
+            if (title[a].size() != title[b].size())
+                return title[a].size() > title[b].size();   // the whole title, not a cut-off one
+            return a < b;
+        });
+        QVariantList extra;
+        for (int k = 1; k < g.size(); ++k)
+            extra.append(s[g[k]]);
         QVariantMap m;
-        m.insert(QStringLiteral("title"), g.first().toMap().value(QStringLiteral("title")));
-        m.insert(QStringLiteral("artist"), g.first().toMap().value(QStringLiteral("artist")));
-        m.insert(QStringLiteral("keep"), g.first());
-        m.insert(QStringLiteral("extra"), g.mid(1));
+        m.insert(QStringLiteral("title"), s[g[0]].value(QStringLiteral("title")));
+        m.insert(QStringLiteral("artist"), s[g[0]].value(QStringLiteral("artist")));
+        m.insert(QStringLiteral("keep"), s[g[0]]);
+        m.insert(QStringLiteral("extra"), extra);
         out.append(m);
     }
     return out;
