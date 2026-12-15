@@ -77,6 +77,7 @@ import app.botchedsync.Peer
 import app.botchedsync.PlayerConn
 import app.botchedsync.Repo
 import app.botchedsync.Song
+import app.botchedsync.Updater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -228,6 +229,10 @@ fun Home(player: PlayerConn, open: (Screen) -> Unit) {
             Spacer(Modifier.width(6.dp))
             Text(status, color = Z.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        val update by Updater.state.collectAsState()
+        if (update.available > Updater.build)
+            Text("build ${update.available} is out · tap to update", Modifier.clickable { open(Screen.Settings) }
+                .padding(start = 20.dp, top = 2.dp), color = Z.pink, fontSize = 12.sp)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 4.dp)) {
             pages.forEachIndexed { i, name ->
                 BigTitle(name, 50.sp, if (pager.currentPage == i) Z.text else Z.faint,
@@ -655,6 +660,15 @@ fun SettingsScreen() {
             val activity by Repo.activity.collectAsState()
             if (activity.isEmpty()) Text("Nothing yet.", color = Z.dim, fontSize = 13.sp)
             activity.forEach { Text(it, color = Z.dim, fontSize = 12.sp) }
+            Caption("updates", Modifier.padding(top = 20.dp))
+            val update by Updater.state.collectAsState()
+            Text("this is build ${Updater.build}" + (if (Updater.enabled) " · updates from ${Updater.release}" else ""),
+                color = Z.text, fontSize = 16.sp)
+            if (update.status.isNotEmpty()) Text(update.status, color = Z.dim, fontSize = 13.sp)
+            if (update.progress >= 0f) Text("${(update.progress * 100).toInt()}%", color = Z.pink, fontSize = 13.sp)
+            if (update.available > Updater.build && update.progress < 0f)
+                Link("update to build ${update.available}", accent = true) { Updater.update(ctx) }
+            if (Updater.enabled) Link("check for updates") { Updater.check() }
             Caption("about", Modifier.padding(top = 20.dp))
             Text("Botched Sync for Android. Songs stream through your relay from whoever's computer has them.",
                 color = Z.dim, fontSize = 13.sp)

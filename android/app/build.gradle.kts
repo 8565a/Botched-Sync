@@ -20,6 +20,9 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0-alpha." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         buildConfigField("boolean", "ZUNE_USB", zuneUsb.toString())
+        // where this build updates itself from (Updater.kt): the repo it was built in, and its release
+        buildConfigField("String", "UPDATE_REPO", "\"" + (System.getenv("GITHUB_REPOSITORY") ?: "") + "\"")
+        buildConfigField("String", "UPDATE_TAG", if (System.getenv("GITHUB_REPOSITORY") == null) "\"\"" else if (zuneUsb) "\"android-testing\"" else "\"android-latest\"")
         manifestPlaceholders["zuneUsb"] = zuneUsb.toString()
         manifestPlaceholders["appLabel"] = if (zuneUsb) "Botched Sync testing" else "Botched Sync"
         if (zuneUsb) {
