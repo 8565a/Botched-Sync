@@ -232,6 +232,32 @@ Item {
                     color: theme.dim
                     font.pixelSize: 13
                 }
+                ColumnHeader { text: "SONG QUALITY ON THE ZUNE" }
+                Pivot {
+                    id: convertPick
+                    property string mode: String(library.setting("zuneConvert", "needed"))
+                    items: ["convert only when needed", "always 320 kbps mp3"]
+                    current: mode === "mp3" ? "always 320 kbps mp3" : "convert only when needed"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => {
+                        mode = name === "always 320 kbps mp3" ? "mp3" : "needed"
+                        library.setSetting("zuneConvert", mode)
+                    }
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Anything the Zune can't play well (FLAC, Ogg, Opus, WAV, Apple Lossless, or audio above 48 kHz or "
+                          + "320 kbps) is turned into a 320 kbps MP3 when it's sent, the best quality the Zune plays. "
+                          + (convertPick.mode === "mp3"
+                             ? "WMA and AAC/M4A songs are turned into 320 kbps MP3s too. MP3s already at or under 320 kbps go as they are (making them bigger wouldn't make them sound better)."
+                             : "MP3, WMA and AAC/M4A songs the Zune plays go as they are.")
+                          + " Your files here aren't changed."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Item { width: 1; height: 4 }
                 ColumnHeader { text: "AUDIOBOOKS READY AHEAD OF TIME" }
                 Pivot {
                     items: ["on", "off"]

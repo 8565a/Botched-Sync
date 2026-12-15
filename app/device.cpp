@@ -13,6 +13,8 @@
 #include <taglib/tag.h>
 #include <taglib/tstring.h>
 #include <taglib/audioproperties.h>
+#include <taglib/mp4file.h>
+#include <taglib/mp4properties.h>
 #include <QDir>
 #include <QImage>
 #include <QNetworkAccessManager>
@@ -24,6 +26,7 @@
 #include <QHash>
 #include <QSet>
 #include <QTimer>
+#include <QSettings>
 #include <QDataStream>
 #include <QStandardPaths>
 
@@ -188,6 +191,30 @@ bool implausibleSize(quint64 size, quint32 durationMs)
 }
 } // namespace
 
+// Can the Zune play this file as it is? (see sendSongs)
+static bool playsAsIs(const QString &path, const QString &ext, bool alwaysMp3)
+{
+    const bool mp3 = ext == QLatin1String("mp3");
+    const bool m4a = ext == QLatin1String("m4a") || ext == QLatin1String("aac") || ext == QLatin1String("mp4");
+    const bool wma = ext == QLatin1String("wma");
+    if (!mp3 && !((m4a || wma) && !alwaysMp3))
+        return false;
+    TagLib::FileRef f(QFile::encodeName(path).constData());
+    if (f.isNull() || !f.audioProperties())
+        return mp3;   // can't tell: an MP3 still goes as it is
+    const TagLib::AudioProperties *p = f.audioProperties();
+    if (p->sampleRate() > 48000 || p->channels() > 2)
+        return false;
+    if (mp3 && p->bitrate() > 320)
+        return false;
+    if (m4a) {
+        if (auto *mp4 = dynamic_cast<TagLib::MP4::File *>(f.file()))
+            if (mp4->audioProperties() && mp4->audioProperties()->codec() == TagLib::MP4::Properties::ALAC)
+                return false;   // Apple Lossless: the Zune can't play it
+    }
+    return true;
+}
+
 // ---- worker (device thread) ----
 
 void DeviceWorker::deleteTracks(const QVariantList &ids)
@@ -338,6 +365,8 @@ void DeviceWorker::sendVideo(const QString &path, const QVariantMap &item, const
 
 void DeviceWorker::sendSongs(const QVariantList &songs)
 {
+    const bool alwaysMp3 = QSettings().value(QStringLiteral("ui/zuneConvert"), QStringLiteral("needed")).toString()
+                           == QLatin1String("mp3");
     int sent = 0, failed = 0;
     QString problem;
     if (!m_dev) {
@@ -376,15 +405,17 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
         }
         emit statusChanged(QStringLiteral("sending %1 of %2 to your zune: %3").arg(i + 1).arg(songs.size()).arg(title));
 
-        // A format the Zune plays: MP3 (tags as ID3v2.3, which it reads), WMA,
-        // AAC/M4A, WAV. Anything else (FLAC, Ogg, Opus…) becomes a 320k MP3.
+        // Goes as it is when the Zune plays it: an MP3 up to 320 kbps and 48 kHz (its tags
+        // rewritten as ID3v2.3, which the Zune reads), and with "only when needed", WMA and
+        // AAC/M4A (not Apple Lossless). Everything else becomes a 320 kbps MP3, the best the
+        // Zune plays: FLAC, Ogg, Opus, WAV, ALAC, high sample rates, and with "always MP3",
+        // WMA and M4A too.
         const QString ext = QFileInfo(path).suffix().toLower();
         const QByteArray in = QFile::encodeName(path);
         char *temp = nullptr;
-        if (ext == QLatin1String("mp3"))
-            temp = zune_retag(in.constData());   // optional: the original is sent if this fails
-        else if (ext != QLatin1String("wma") && ext != QLatin1String("m4a") && ext != QLatin1String("aac")
-                 && ext != QLatin1String("wav")) {
+        if (playsAsIs(path, ext, alwaysMp3))
+            temp = ext == QLatin1String("mp3") ? zune_retag(in.constData()) : nullptr;   // optional: the original goes if this fails
+        else {
             emit statusChanged(QStringLiteral("converting %1 of %2 for your zune: %3").arg(i + 1).arg(songs.size()).arg(title));
             temp = zune_arm_audio(in.constData());
             if (!temp) {
