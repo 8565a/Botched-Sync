@@ -1,12 +1,12 @@
 // settings, in categories: collection (folders), zune, music (album art, Smart DJ),
-// videos (cover keys), jellyfin, appearance, about.
+// videos (cover keys), jellyfin, appearance, untested (new features not yet proven on a real Zune), about.
 import QtQuick
 
 Item {
     id: settings
 
     property string pickingFor: ""   // which field the folder dialog is filling
-    readonly property var categoryNames: ["collection", "zune", "music", "videos", "podcasts", "jellyfin", "appearance", "about"]
+    readonly property var categoryNames: ["collection", "zune", "music", "videos", "podcasts", "jellyfin", "appearance", "untested", "about"]
     readonly property string category: root.settingsCategory   // kept on root so other pages can open a category
     onCategoryChanged: flick.contentY = 0
 
@@ -313,22 +313,6 @@ Item {
                     color: theme.dim
                     font.pixelSize: 15
                     onClicked: root.confirmDeleteAllMusicFromZune()
-                }
-                ColumnHeader { text: "RESTORE AND FIRMWARE"; topPadding: 12 }
-                Text {
-                    width: parent.width
-                    wrapMode: Text.WordWrap
-                    text: "Reinstall a Zune 30's firmware, like the original Zune software's restore: for a Zune that "
-                          + "freezes, won't start, or is stuck in recovery mode. Also installs other firmware versions "
-                          + "and custom firmware."
-                    color: theme.dim
-                    font.pixelSize: 13
-                }
-                LinkText {
-                    text: "restore your zune..."
-                    color: theme.accent
-                    font.pixelSize: 15
-                    onClicked: root.openRestore()
                 }
             }
             Column {
@@ -909,6 +893,34 @@ Item {
                     size: 22
                     weight: Font.Normal
                     onPicked: (name) => library.darkTheme = (name === "dark")
+                }
+            }
+            Column {
+                visible: settings.category === "untested"
+                width: parent.width
+                spacing: 16
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "New features that haven't been fully tested yet. Use them with a bit of care."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                ColumnHeader { text: "RESTORE AND FIRMWARE" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Reinstall a Zune 30's firmware, like the original Zune software's restore: for a Zune that "
+                          + "freezes, won't start, or is stuck in recovery mode. Also installs other firmware versions "
+                          + "and custom firmware."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    text: "restore your zune..."
+                    color: theme.accent
+                    font.pixelSize: 15
+                    onClicked: root.openRestore()
                 }
             }
             Column {
