@@ -1,4 +1,4 @@
-# Builds Botched Sync for Mac (Apple Silicon) on GitHub's machines and puts it in its own
+# Builds Botched Sync for Mac (Apple Silicon and Intel) on GitHub's machines and puts it in its own
 # release, "mac-latest", apart from the Linux and versioned releases:
 #   - by itself on every push to main that changes the app
 #   - or from the Actions tab -> "Mac app" -> Run workflow
@@ -27,7 +27,13 @@ concurrency:
 
 jobs:
   mac:
-    runs-on: macos-latest   # Apple Silicon (macos-14 was retired)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple Silicon, and Intel (which also runs on Apple Silicon Macs through Rosetta).
+        # GitHub is often short on Apple Silicon machines; the Intel one usually gets going.
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +50,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BotchedSync-macOS
+          name: BotchedSync-macOS-${{ matrix.runner }}
           path: |
             zunesync/dist/*.zip
             zunesync/dist/*.dmg
@@ -58,12 +64,13 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
               --title "Botched Sync for Mac (latest build)" \
-              --notes "Botched Sync for Macs with Apple Silicon (M1 and newer). Download the .dmg, open it and drag Botched Sync into Applications. The first time, right-click it and choose Open (it isn't signed with an Apple developer ID). The app keeps itself up to date from this page. Early: the Zune connection on a Mac hasn't been tried much yet."
+              --notes "Botched Sync for Mac: the arm64 files are for Apple Silicon (M1 and newer), x86_64 for Intel Macs. Download the .dmg, open it and drag Botched Sync into Applications. The first time, right-click it and choose Open (it isn't signed with an Apple developer ID). The app keeps itself up to date from this page. Early: the Zune connection on a Mac hasn't been tried much yet."
           fi
           # the .zip is what copies of the app update from; its label is the commit it was built from
           for f in dist/*.zip; do gh release upload "$TAG" "$f#$GITHUB_SHA" --clobber; done
           for f in dist/*.dmg; do gh release upload "$TAG" "$f" --clobber; done
-          # keep only this build's files (version names change)
+          # keep only this build's files for this chip (version names change)
+          ARCH="$(uname -m)"
           for old in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
-            [ -e "dist/$old" ] || gh release delete-asset "$TAG" "$old" --yes
+            case "$old" in *"-macOS-$ARCH."*) [ -e "dist/$old" ] || gh release delete-asset "$TAG" "$old" --yes ;; esac
           done
