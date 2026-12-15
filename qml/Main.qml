@@ -748,9 +748,7 @@ Window {
     function fixZuneAlbums() {
         if (albumsFixedThisConnection || device.songs.length === 0) return false
         albumsFixedThisConnection = true
-        const fixes = library.albumRepairs(device.songs)
-        if (fixes.length === 0) return false
-        device.fixAlbums(fixes)      // onAlbumsFixed carries on with the rest
+        device.findOrphans()         // onOrphansFound -> fixAlbums -> onAlbumsFixed carries on
         return true
     }
 
@@ -1073,6 +1071,18 @@ Window {
                 root.showMessage("some things stayed on your zune",
                                  deleted + " deleted, " + failed + " couldn't be removed from your Zune.")
             Qt.callLater(root.zuneConnected)   // after finished podcasts come off: the rest of the connect steps
+        }
+        function onOrphansFound(songs) {
+            const fixes = songs.length > 0 ? library.albumRepairs(songs) : []
+            const unmatched = songs.length - fixes.length
+            if (unmatched > 0)
+                root.showMessage("some songs on your zune have no album",
+                                 unmatched + (unmatched === 1 ? " song on your Zune isn't" : " songs on your Zune aren't")
+                                 + " in any album, and Botched Sync couldn't find "
+                                 + (unmatched === 1 ? "it" : "them") + " in your collection to tell which album they belong in. "
+                                 + "They show as Unknown Album. Delete them from the Zune and sync again to fix them.")
+            if (fixes.length > 0) device.fixAlbums(fixes)    // onAlbumsFixed carries on with the rest
+            else Qt.callLater(root.zuneConnected)
         }
         function onAlbumsFixed(count) {
             Qt.callLater(root.zuneConnected)

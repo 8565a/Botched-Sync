@@ -51,6 +51,8 @@ public slots:
     // Songs on the Zune that aren't in any album ("Unknown Album"): { id, artist,
     // album, albumArtist, genre, art } from your collection; puts them in their albums.
     void fixAlbums(const QVariantList &songs);
+    // Songs that no album holds (the Zune shows them as "Unknown Album").
+    void findOrphans();
 
 signals:
     void tracksDeleted(const QVariantList &deletedIds, int failed);
@@ -61,6 +63,7 @@ signals:
     void mediaSent(const QString &kind, int sent, int failed, int already, const QString &message);
     void playCountsRead(const QVariantList &songs);
     void albumsFixed(int count);
+    void orphansFound(const QVariantList &songs);
     // other: {videos, photos, podcasts, audiobooks} lists
     void attached(const QVariantMap &info, const QVariantList &songs, const QVariantMap &other);
     void detached();
@@ -130,6 +133,9 @@ public:
     Q_INVOKABLE void readPlayCounts();
     // Put songs that show "Unknown Album" on the Zune into their albums (see library.albumRepairs).
     Q_INVOKABLE void fixAlbums(const QVariantList &songs);
+    // Songs on the Zune in no album ({id, title, artist, album, durationMs, trackNo});
+    // answers with orphansFound.
+    Q_INVOKABLE void findOrphans();
 
 signals:
     void connectedChanged();
@@ -146,6 +152,7 @@ signals:
     void mediaSent(const QString &kind, int sent, int failed, int already, const QString &message);
     void playCountsRead(const QVariantList &songs);   // song maps + plays; empty if stopped
     void albumsFixed(int count);
+    void orphansFound(const QVariantList &songs);
 
 private:
     QThread m_thread;

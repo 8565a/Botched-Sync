@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -2333,14 +2334,18 @@ bool Library::hasSong(const QString &title, const QString &artist) const
 
 QVariantList Library::albumRepairs(const QVariantList &deviceSongs) const
 {
-    QHash<QString, QVector<const Track *>> byIdentity;
+    // Songs the Zune has in no album often say "Unknown Artist" too, so besides
+    // title + artist they're matched by title + length.
+    QHash<QString, QVector<const Track *>> byIdentity, byTitle;
     byIdentity.reserve(int(m_tracks.size()));
+    byTitle.reserve(int(m_tracks.size()));
     for (const Track &t : m_tracks) {
         if (t.album.trimmed().isEmpty())
             continue;
         byIdentity[songIdentity(t.title, t.artist)].append(&t);
         if (!t.albumArtist.isEmpty() && t.albumArtist.compare(t.artist, Qt::CaseInsensitive) != 0)
             byIdentity[songIdentity(t.title, t.albumArtist)].append(&t);
+        byTitle[normName(strippedTitle(t.title))].append(&t);
     }
     QVariantList out;
     for (const QVariant &v : deviceSongs) {
@@ -2348,29 +2353,42 @@ QVariantList Library::albumRepairs(const QVariantList &deviceSongs) const
         const uint id = s.value(QStringLiteral("id")).toUInt();
         if (!id)
             continue;
-        const auto hit = byIdentity.constFind(songIdentity(s.value(QStringLiteral("title")).toString(),
-                                                           s.value(QStringLiteral("artist")).toString()));
-        if (hit == byIdentity.constEnd())
-            continue;
-        // Same song on more than one album: the one whose name or track number matches.
+        const QString title = s.value(QStringLiteral("title")).toString();
         const QString zAlbum = s.value(QStringLiteral("album")).toString();
         const int zTrack = s.value(QStringLiteral("trackNo")).toInt();
-        const Track *best = hit->first();
-        int bestScore = -1;
-        for (const Track *t : *hit) {
-            const int score = (t->album.compare(zAlbum, Qt::CaseInsensitive) == 0 ? 2 : 0)
-                            + (zTrack && t->trackNo == zTrack ? 1 : 0);
+        double zMs = s.value(QStringLiteral("durationMs")).toDouble();
+        if (zMs <= 0) {   // device.songs has "m:ss"
+            const QStringList p = s.value(QStringLiteral("length")).toString().split(QLatin1Char(':'));
+            if (p.size() == 2)
+                zMs = (p[0].toInt() * 60 + p[1].toInt()) * 1000.0;
+        }
+        QVector<const Track *> candidates = byIdentity.value(songIdentity(title, s.value(QStringLiteral("artist")).toString()));
+        const bool byName = candidates.isEmpty();
+        if (byName)
+            candidates = byTitle.value(normName(strippedTitle(title)));
+        const Track *best = nullptr;
+        double bestScore = -1;
+        for (const Track *t : std::as_const(candidates)) {
+            const double gap = zMs > 0 && t->durationMs > 0 ? std::abs(zMs - t->durationMs) : -1;
+            if (byName && (gap < 0 || gap > 3000))
+                continue;   // by title alone the length has to match too
+            double score = (t->album.compare(zAlbum, Qt::CaseInsensitive) == 0 ? 4 : 0)
+                         + (zTrack && t->trackNo == zTrack ? 2 : 0)
+                         + (gap >= 0 ? 1.0 - qMin(gap, 3000.0) / 3000.0 : 0);
             if (score > bestScore) {
                 best = t;
                 bestScore = score;
             }
         }
+        if (!best)
+            continue;
         QVariantMap r;
         r.insert(QStringLiteral("id"), id);
         r.insert(QStringLiteral("artist"), best->artist);
         r.insert(QStringLiteral("album"), best->album);
         r.insert(QStringLiteral("albumArtist"), best->albumArtist.isEmpty() ? best->artist : best->albumArtist);
         r.insert(QStringLiteral("genre"), best->genre);
+        r.insert(QStringLiteral("trackNo"), best->trackNo);
         r.insert(QStringLiteral("art"), best->art);
         out.append(r);
     }

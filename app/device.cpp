@@ -556,6 +556,37 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
     readDevice();
 }
 
+void DeviceWorker::findOrphans()
+{
+    QVariantList out;
+    if (!m_dev) {
+        emit orphansFound(out);
+        return;
+    }
+    emit statusChanged(QStringLiteral("checking for songs with no album..."));
+    ZuneTrack *tracks = nullptr;
+    int count = 0;
+    if (zune_get_orphan_tracks(m_dev, &tracks, &count) != 0) {
+        qWarning("zune: couldn't list songs with no album: %s", zune_get_error());
+        emit orphansFound(out);   // try again next time it connects
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        QVariantMap s;
+        s.insert(QStringLiteral("id"), uint(tracks[i].item_id));
+        s.insert(QStringLiteral("title"), fromC(tracks[i].title));
+        s.insert(QStringLiteral("artist"), fromC(tracks[i].artist));
+        s.insert(QStringLiteral("album"), fromC(tracks[i].album));
+        s.insert(QStringLiteral("durationMs"), double(tracks[i].duration_ms));
+        s.insert(QStringLiteral("trackNo"), int(tracks[i].tracknumber));
+        out.append(s);
+    }
+    if (tracks)
+        zune_free_tracks(tracks, count);
+    qInfo("zune: %d songs aren't in any album", int(out.size()));
+    emit orphansFound(out);
+}
+
 void DeviceWorker::fixAlbums(const QVariantList &songs)
 {
     if (!m_dev) {
@@ -565,28 +596,11 @@ void DeviceWorker::fixAlbums(const QVariantList &songs)
     m_cancel = false;
     zune_clear_abort(m_dev);
     emit statusChanged(QStringLiteral("checking for songs with no album..."));
-    // Only songs that no album on the Zune holds yet.
-    QSet<uint32_t> inAlbum;
-    {
-        ZuneAlbumObject *existing = nullptr;
-        int count = 0;
-        if (zune_get_albums_checked(m_dev, &existing, &count) != 0) {
-            emit albumsFixed(0);   // can't tell which songs need it; try next time
-            return;
-        }
-        for (int j = 0; j < count; ++j)
-            for (uint32_t k = 0; k < existing[j].track_count; ++k)
-                inAlbum.insert(existing[j].track_ids[k]);
-        if (existing)
-            zune_free_albums(existing, count);
-    }
     QHash<QString, SentAlbum> albums;
     QHash<QString, QVector<uint32_t>> byArtist;
     for (const QVariant &v : songs) {
         const QVariantMap s = v.toMap();
         const uint32_t id = uint32_t(s.value(QStringLiteral("id")).toUInt());
-        if (inAlbum.contains(id))
-            continue;
         const QString album = s.value(QStringLiteral("album")).toString();
         QString albumArtist = s.value(QStringLiteral("albumArtist")).toString();
         if (albumArtist.isEmpty()) albumArtist = s.value(QStringLiteral("artist")).toString();
@@ -607,6 +621,16 @@ void DeviceWorker::fixAlbums(const QVariantList &songs)
         fixed += int(a.ids.size());
     if (fixed > 0) {
         linkAlbums(m_dev, albums, byArtist, false);
+        // The Zune HD resets genre and track number on songs it filed under its own
+        // "Unknown Album": put them back.
+        for (const QVariant &v : songs) {
+            const QVariantMap s = v.toMap();
+            const QByteArray genre = s.value(QStringLiteral("genre")).toString().toUtf8();
+            const int trackNo = s.value(QStringLiteral("trackNo")).toInt();
+            if (!genre.isEmpty() || trackNo > 0)
+                zune_rewire_track(m_dev, uint32_t(s.value(QStringLiteral("id")).toUInt()),
+                                  genre.constData(), uint16_t(qBound(0, trackNo, 65535)));
+        }
         zune_finalize(m_dev);
     }
     if (fixed > 0) {
@@ -1289,6 +1313,10 @@ Device::Device(QObject *parent)
         setBusy(false);
         emit songsSent(sent, failed, m_alreadyOn, message);
     });
+    connect(m_worker, &DeviceWorker::orphansFound, this, [this](const QVariantList &songs) {
+        setBusy(false);
+        emit orphansFound(songs);
+    });
     connect(m_worker, &DeviceWorker::albumsFixed, this, [this](int count) {
         setBusy(false);
         emit albumsFixed(count);
@@ -1468,6 +1496,15 @@ void Device::sendVideo(const QString &path, const QVariantMap &item, bool remove
         }
         go(jpeg);
     });
+}
+
+void Device::findOrphans()
+{
+    if (m_busy || !m_connected)
+        return;
+    setBusy(true);
+    DeviceWorker *w = m_worker;
+    QMetaObject::invokeMethod(w, [w] { w->findOrphans(); }, Qt::QueuedConnection);
 }
 
 void Device::fixAlbums(const QVariantList &songs)
