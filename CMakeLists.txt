@@ -94,7 +94,8 @@ qt_add_executable(zunesync
     app/library.h app/library.cpp
     app/device.h app/device.cpp
     app/firmware.h app/firmware.cpp
-    app/firmwareplan.h app/firmwareplan.cpp app/keelcatalog.h
+    app/firmwareplan.h app/firmwareplan.cpp app/firmwarecatalog.h
+    app/cabfiles.h app/cabfiles.cpp
     app/zunerestore.h app/zunerestore.c
     app/podcasts.h app/podcasts.cpp
     app/phonepodcasts.h app/phonepodcasts.cpp
@@ -178,6 +179,17 @@ if(NOT BOTCHED_COMMIT)
 endif()
 target_compile_definitions(zunesync PRIVATE BOTCHED_BUILD_TIME="${BOTCHED_BUILD_TIME}" BOTCHED_COMMIT="${BOTCHED_COMMIT}")
 
+# libmspack's cab reader, for taking firmware files out of Microsoft's packages.
+add_library(mspack_cab STATIC
+    third_party/libmspack/cabd.c third_party/libmspack/lzxd.c third_party/libmspack/mszipd.c
+    third_party/libmspack/qtmd.c third_party/libmspack/system.c)
+target_include_directories(mspack_cab PRIVATE third_party/libmspack)
+# Only cabfiles.cpp sees libmspack's headers (its system.h / macros.h names are too common).
+set_source_files_properties(app/cabfiles.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libmspack")
+target_compile_definitions(mspack_cab PRIVATE HAVE_INTTYPES_H HAVE_LIMITS_H HAVE_STDLIB_H HAVE_STRING_H)
+set_target_properties(mspack_cab PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+target_link_libraries(zunesync PRIVATE mspack_cab)
 target_link_libraries(zunesync PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Network Qt6::OpenGL Qt6::WebSockets
     PkgConfig::TAGLIB PkgConfig::MPV PkgConfig::CRYPTO libzune)

@@ -29,7 +29,7 @@ static uint8_t *make_image(size_t *len, int mode) {
         for (uint32_t i = 0; i < rec; i++) { p[i] = (uint8_t)(i*7 + r); sum += p[i]; }
         memcpy(sumat, &sum, 4); p += rec;
     }
-    W32(0); W32(0); W32(0x88201000);
+    W32(0); W32(0x88201000); W32(0);   /* end record as Microsoft writes it: entry point in the length */
     *len = p - b;
     if (mode == 1) b[5000] ^= 0xFF;           /* corrupt data */
     if (mode == 2) *len -= 12;                /* missing end record */

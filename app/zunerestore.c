@@ -45,7 +45,8 @@ static uint32_t le32(const uint8_t *p)
  * Windows CE .bin ("B000FF") layout:
  *   "B000FF\n"  ImageStart(u32)  ImageLength(u32)
  *   records:    Address(u32) Length(u32) Checksum(u32) data[Length]
- *   end record: Address 0, Length 0, Checksum = entry point
+ *   end record: Address 0, Length = entry point, Checksum 0 (as in Microsoft's
+ *               Zune images; some write-ups swap the last two, also accepted)
  * A record's checksum is the 32-bit sum of its data bytes. (Some write-ups say
  * CRC-32; an image passes if every record matches one rule or the other.) */
 
@@ -82,7 +83,7 @@ int zr_check_image_bytes(const uint8_t *data, size_t len, ZrImageInfo *info,
         return -1;
     }
     if (len < ZR_MIN_IMAGE_BYTES || len > ZR_MAX_IMAGE_BYTES) {
-        say(err, errlen, "The image is %zu bytes; a Zune 30 system image is between 1 and 32 MB.", len);
+        say(err, errlen, "The image is %zu bytes; a Zune system image is between 1 and 32 MB.", len);
         return -1;
     }
     info->image_start = le32(data + 7);
@@ -101,8 +102,10 @@ int zr_check_image_bytes(const uint8_t *data, size_t len, ZrImageInfo *info,
         const uint32_t size = le32(data + pos + 4);
         const uint32_t check = le32(data + pos + 8);
         pos += 12;
-        if (addr == 0 && size == 0) {
-            info->entry = check;
+        if (addr == 0) {
+            /* End record. Microsoft's images put the entry point in the length
+             * field (checksum 0); some write-ups put it in the checksum. */
+            info->entry = size ? size : check;
             ended = 1;
             break;
         }
@@ -160,7 +163,7 @@ int zr_check_image(const char *path, ZrImageInfo *info, char *err, size_t errlen
     const long n = ftell(f);
     if (n < 0 || (unsigned long)n > ZR_MAX_IMAGE_BYTES + 1u) {
         fclose(f);
-        say(err, errlen, "The file is too big to be a Zune 30 system image.");
+        say(err, errlen, "The file is too big to be a Zune system image.");
         return -1;
     }
     rewind(f);
@@ -276,7 +279,8 @@ int zr_read_state(struct ZuneDevice *dev, ZrDeviceState *st)
 
     st->can_stage = have_fw[0] || have_fw[1];
     st->can_commit = have_ops[0] && have_ops[1] && have_ops[2];
-    st->recovery = strcmp(st->version, ZR_RECOVERY_VERSION) == 0;
+    /* Zune 30: 00.00.00000.00-00.00; Zune 4/8/16 and 80/120: 00.00.00000.00-00000 */
+    st->recovery = strncmp(st->version, "00.00.00000.00-", 15) == 0;
     return 0;
 }
 

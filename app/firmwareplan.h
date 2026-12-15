@@ -22,10 +22,21 @@ struct RunningBoot {
     int build = 0;              // the build number the bootloader reports, 0 if none
 };
 
-// From the Zune's DeviceVersion, e.g. "03.30.00039.00-00435" (retail build 435).
-// A 1.0-generation one ends in a pair ("-02.04"), which retail and TEST both
-// report. Recovery mode ("00.00.00000.00-00.00") tells nothing.
-RunningBoot runningBoot(const std::string &deviceVersion);
+// Which bootloader builds a model's firmware carries (from the firmware catalog).
+struct Builds {
+    std::vector<int> retail{ 309, 425, 435 };   // Zune 30 by default
+    std::vector<int> test{ 642 };
+    std::vector<int> ambiguous{ 2 };            // 1.0 generation: retail and TEST report the same
+};
+
+// From the Zune's DeviceVersion, e.g. "03.30.00039.00-00435" (Zune 30 retail
+// build 435) or "03.30.00039.00-01620" (Zune 4/8/16 build 1620). A Zune 30 1.0
+// ends in a pair ("-02.04"). Recovery mode ("00.00.00000.00-...") tells nothing.
+RunningBoot runningBoot(const std::string &deviceVersion, const Builds &builds = Builds());
+
+// Just the build number a DeviceVersion reports (00435 -> 435, 01620 -> 1620),
+// whatever the model; 0 if it has none.
+int bootBuild(const std::string &deviceVersion);
 
 enum Kind { None = 0, Retail = 1, Test = 2, Custom = 3 };
 

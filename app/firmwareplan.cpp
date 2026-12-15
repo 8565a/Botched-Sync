@@ -17,14 +17,20 @@ bool allDigits(const std::string &s)
     return true;
 }
 
-Boot kindOfBuild(int build)
+bool has(const std::vector<int> &v, int x)
 {
-    switch (build) {
-    case 309: case 425: case 435: return Boot::Retail;
-    case 642: return Boot::Test;
-    case 2: return Boot::Ambiguous10;
-    default: return Boot::Unknown;
-    }
+    for (int i : v)
+        if (i == x)
+            return true;
+    return false;
+}
+
+Boot kindOfBuild(int build, const Builds &b)
+{
+    if (has(b.ambiguous, build)) return Boot::Ambiguous10;
+    if (has(b.test, build)) return Boot::Test;
+    if (has(b.retail, build)) return Boot::Retail;
+    return Boot::Unknown;
 }
 
 const char *checkerName(Boot b)
@@ -50,7 +56,7 @@ std::string label(const Pick &p, const char *name)
 
 } // namespace
 
-RunningBoot runningBoot(const std::string &v)
+RunningBoot runningBoot(const std::string &v, const Builds &builds)
 {
     RunningBoot r;
     if (v.empty() || v.rfind("00.00.00000", 0) == 0)
@@ -66,10 +72,19 @@ RunningBoot runningBoot(const std::string &v)
     } else {
         return r;
     }
-    r.kind = kindOfBuild(r.build);
+    r.kind = kindOfBuild(r.build, builds);
     if (r.kind == Boot::Unknown)
         r.build = 0;
     return r;
+}
+
+int bootBuild(const std::string &v)
+{
+    const auto dash = v.find('-');
+    if (dash == std::string::npos)
+        return 0;
+    const std::string tail = v.substr(dash + 1);
+    return tail.size() == 5 && allDigits(tail) ? std::stoi(tail) : 0;
 }
 
 Result evaluate(const Input &in)

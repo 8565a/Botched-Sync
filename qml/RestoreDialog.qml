@@ -1,4 +1,4 @@
-// Restore your Zune: install firmware on a Zune 30, like the Zune software's
+// Restore your Zune: install firmware on a Zune 30 or Zune 4/8/16, like the Zune software's
 // restore, plus other versions, the recovery program, the bootloader, and
 // your own firmware (custom firmware). What may go together and what to warn
 // about comes from firmware.plan() (firmwareplan.h); files from firmware.prepare().
@@ -12,7 +12,11 @@ Column {
     readonly property var info: device.info || ({})
     readonly property bool plugged: device.connected
     readonly property bool recovery: plugged && info.recovery === true
-    readonly property bool rightZune: plugged && (info.zune30 === true || recovery)
+    // Which firmware list: "keel" (Zune 30) or "scorpius" (Zune 4/8/16). In
+    // recovery mode the Zune can't say, so the user picks.
+    property string chosenModel: ""
+    readonly property string model: !plugged ? "" : recovery ? chosenModel : (info.firmwareModel || "")
+    readonly property bool rightZune: plugged && (model !== "" || recovery)
 
     // choices
     property string version: firmware.latest
@@ -22,7 +26,6 @@ Column {
     property bool withEboot: false
     property bool advanced: false
     property bool understood: false            // ticked the warnings
-    property bool modelOk: false               // "this is a zune 30" (recovery mode)
     property string customError: ""
 
     // phase: choose -> getting (download) -> confirm -> restoring -> result
@@ -34,9 +37,19 @@ Column {
     readonly property var confirmations: plan.confirmations || []
     readonly property bool canGo: plugged && rightZune && info.canRestore === true && !device.busy
                                   && plan.ok === true && (confirmations.length === 0 || understood)
-                                  && (!recovery || modelOk)
+                                  && dlg.model !== ""
 
     onRequestChanged: { understood = false; if (phase === "confirm") phase = "choose" }
+    onModelChanged: {
+        if (model === "") return
+        firmware.model = model
+        version = firmware.latest
+        nkMode = "catalog"
+        showTests = false
+        withEboot = false
+        withRecovery = false
+    }
+    Component.onCompleted: if (model !== "") firmware.model = model
 
     Connections {
         target: device
@@ -166,7 +179,7 @@ Column {
             wrapMode: Text.WordWrap
             text: "Reinstalls the Zune's own software (its firmware), like the restore in the original Zune software. "
                   + "Use it when the Zune freezes, won't start, or acts up after a drive swap. Firmware comes from "
-                  + "a checked list of every Zune 30 release and is downloaded the first time it's needed."
+                  + "a checked list of Microsoft's releases for your Zune and is downloaded the first time it's needed."
             color: theme.text
             font.pixelSize: 14
             lineHeight: 1.25
@@ -178,7 +191,8 @@ Column {
             wrapMode: Text.WordWrap
             text: dlg.nkMode === "custom"
                   ? "your own nk.bin: " + (firmware.customPath !== "" ? firmware.customPath : "none chosen yet")
-                  : "version " + dlg.version + (dlg.version === firmware.latest ? " (the latest)" : "")
+                  : (dlg.model !== "" ? firmware.modelName + " firmware " : "version ") + dlg.version
+                    + (dlg.version === firmware.latest ? " (the latest)" : "")
             color: theme.text
             font.pixelSize: 15
         }
@@ -232,6 +246,7 @@ Column {
                 onToggled: dlg.withEboot = !dlg.withEboot
             }
             Tick {
+                visible: firmware.hasTestBuilds
                 textWidth: dlg.width - 30
                 checked: dlg.showTests
                 text: "show Microsoft's test builds (they come with a TEST bootloader, which custom firmware needs)"
@@ -241,6 +256,7 @@ Column {
                 }
             }
             Tick {
+                visible: firmware.hasTestBuilds
                 textWidth: dlg.width - 30
                 checked: dlg.nkMode === "custom"
                 text: "custom firmware: install my own nk.bin instead (for example a future Rockbox port)"
@@ -288,7 +304,7 @@ Column {
             font.pixelSize: 14
             text: !dlg.plugged ? "Plug in your Zune."
                 : dlg.recovery ? "A Zune in recovery mode, ready for a restore."
-                : !dlg.rightZune ? "This is a " + (dlg.info.model || "Zune") + ". Restore is for the Zune 30 (1st gen) only."
+                : !dlg.rightZune ? "This is a " + (dlg.info.model || "Zune") + ". Restore is for the Zune 30 and the Zune 4, 8 and 16 so far."
                 : dlg.info.canRestore !== true ? "This Zune doesn't offer firmware installs over USB."
                 : String(dlg.info.name || "zune") + "  ·  " + (dlg.info.model || "") + "  ·  firmware " + (dlg.info.firmware || "?")
                   + ((dlg.info.battery || 0) > 0 ? "  ·  battery " + dlg.info.battery + "%" : "")
@@ -303,12 +319,27 @@ Column {
             font.pixelSize: 13
             lineHeight: 1.2
         }
+        Text {
+            visible: dlg.recovery
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "In recovery mode the Zune can't say which model it is. Which one is it?"
+            color: theme.text
+            font.pixelSize: 14
+        }
         Tick {
             textWidth: dlg.width - 30
             visible: dlg.recovery
-            checked: dlg.modelOk
-            text: "this is a zune 30 (in recovery mode it can't say which model it is)"
-            onToggled: dlg.modelOk = !dlg.modelOk
+            checked: dlg.chosenModel === "keel"
+            text: "zune 30 (the original, with a hard drive)"
+            onToggled: dlg.chosenModel = dlg.chosenModel === "keel" ? "" : "keel"
+        }
+        Tick {
+            textWidth: dlg.width - 30
+            visible: dlg.recovery
+            checked: dlg.chosenModel === "scorpius"
+            text: "zune 4, 8 or 16 (the small flash ones)"
+            onToggled: dlg.chosenModel = dlg.chosenModel === "scorpius" ? "" : "scorpius"
         }
 
         // what will happen

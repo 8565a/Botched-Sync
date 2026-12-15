@@ -30,5 +30,12 @@ int main(){
   rec.nk=P(Custom,""); x=evaluate(rec); CHECK(x.ok()&&x.confirmations.size()==1,"recovery mode custom nk: confirm");
   Input e; e.running=runningBoot("03.30.00039.00-00435"); e.eboot=P(Custom,""); x=evaluate(e); CHECK(!x.ok(),"custom eboot refused");
   Input lo; lo.running=runningBoot("03.30.00039.00-00435"); lo.battery=20; lo.nk=P(Retail); x=evaluate(lo); CHECK(!x.ok(),"low battery refused");
+  Builds sc; sc.retail={799,1003,1040,1613,1620}; sc.test={}; sc.ambiguous={};
+  r=runningBoot("03.30.00039.00-01620",sc); CHECK(r.kind==Boot::Retail&&r.build==1620,"zune 4/8/16 3.30: retail 1620");
+  r=runningBoot("00.00.00000.00-00000",sc); CHECK(r.kind==Boot::Unknown,"zune 4/8/16 recovery: unknown");
+  r=runningBoot("03.30.00039.00-01620"); CHECK(r.kind==Boot::Unknown,"1620 isn't a Zune 30 build");
+  Input s4; s4.running=runningBoot("03.30.00039.00-01620",sc); s4.battery=80; s4.nk=P(Retail); x=evaluate(s4);
+  CHECK(x.ok()&&x.confirmations.empty(),"zune 4: plain 3.30 nk restore, no questions");
+  s4.eboot=P(Retail,"3.30",1620); x=evaluate(s4); CHECK(x.ok()&&x.send.size()==1,"zune 4: same bootloader skipped");
   printf("%s\n",fails?"SOME FAILED":"all plan tests passed"); return fails;
 }

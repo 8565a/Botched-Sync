@@ -32,7 +32,7 @@ struct ZuneDevice;
 
 #define ZR_FORMAT_FIRMWARE   0xB802u   /* firmware staging object */
 #define ZR_OP_COMMIT         0x9204u   /* install the staged image and restart */
-#define ZR_RECOVERY_VERSION  "00.00.00000.00-00.00"
+#define ZR_RECOVERY_VERSION  "00.00.00000.00-00.00"   /* Zune 30; others end in -00000 */
 #define ZR_MIN_IMAGE_BYTES   1000000u    /* nk.bin */
 #define ZR_MAX_IMAGE_BYTES   32000000u
 #define ZR_MAX_FILES         3
@@ -62,7 +62,7 @@ int zr_check_image_bytes(const uint8_t *data, size_t len, ZrImageInfo *info,
 typedef struct {
     char version[64];          /* DeviceInfo DeviceVersion, e.g. 03.30.00039.00-00435 */
     char model[64];
-    int  recovery;             /* 1: bootloader USB recovery mode */
+    int  recovery;             /* 1: bootloader USB recovery mode (version 00.00.00000.00-...) */
     int  can_stage;            /* advertises format 0xB802 */
     int  can_commit;           /* advertises SendObjectInfo, SendObject and 0x9204 */
 } ZrDeviceState;

@@ -910,7 +910,7 @@ Item {
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "Reinstall a Zune 30's firmware, like the original Zune software's restore: for a Zune that "
+                    text: "Reinstall the firmware on a Zune 30 or a Zune 4, 8 or 16, like the original Zune software's restore: for a Zune that "
                           + "freezes, won't start, or is stuck in recovery mode. Also installs other firmware versions "
                           + "and custom firmware."
                     color: theme.dim

@@ -1074,6 +1074,11 @@ void DeviceWorker::readDevice()
     info.insert(QStringLiteral("recovery"), m_recovery);
     info.insert(QStringLiteral("canRestore"), stateOk && state.can_stage && state.can_commit);
     info.insert(QStringLiteral("zune30"), zune_get_family(m_dev) == ZUNE_FAMILY_KEEL);
+    // Which firmware list a restore uses: "keel" (Zune 30), "scorpius" (Zune 4/8/16),
+    // "" for models it doesn't cover yet (and in recovery mode, where it can't tell).
+    info.insert(QStringLiteral("firmwareModel"),
+                zune_get_family(m_dev) == ZUNE_FAMILY_KEEL ? QStringLiteral("keel")
+                : zune_get_family(m_dev) == ZUNE_FAMILY_SCORPIUS ? QStringLiteral("scorpius") : QString());
 
     if (m_recovery) {
         // The bootloader's USB recovery mode: no library, no sign-in, just the
@@ -1322,11 +1327,11 @@ void DeviceWorker::restoreFirmware(const QVariantList &files, const QString &exp
                QStringLiteral("Unplug it, plug it back in, and try again."));
         return;
     }
-    // Built for the Zune 30 only. In recovery mode the Zune can't say which
-    // model it is; the dialog asks the user to confirm it's a Zune 30.
-    if (!before.recovery && zune_get_family(m_dev) != ZUNE_FAMILY_KEEL) {
+    // For the Zune 30 and the Zune 4/8/16. In recovery mode the Zune can't say
+    // which model it is; the dialog asks the user which one it is.
+    if (!before.recovery && zune_get_family(m_dev) != ZUNE_FAMILY_KEEL && zune_get_family(m_dev) != ZUNE_FAMILY_SCORPIUS) {
         finish(false, QStringLiteral("not for this zune"),
-               QStringLiteral("Firmware restore is for the Zune 30 (1st gen) only. This one is a %1.")
+               QStringLiteral("Firmware restore is for the Zune 30 and the Zune 4, 8 and 16 so far. This one is a %1.")
                    .arg(familyName(zune_get_family(m_dev))));
         return;
     }
@@ -1416,9 +1421,9 @@ void DeviceWorker::restoreFirmware(const QVariantList &files, const QString &exp
     if (!expectNk.isEmpty() && !now.startsWith(expectNk))
         problems << QStringLiteral("it reports firmware %1, not %2 as expected").arg(now, expectNk);
     if (expectBuild > 0) {
-        const fwplan::RunningBoot boot = fwplan::runningBoot(now.toStdString());
-        if (boot.build != expectBuild)
-            problems << QStringLiteral("its bootloader reports build %1, not %2").arg(boot.build).arg(expectBuild);
+        const int build = fwplan::bootBuild(now.toStdString());
+        if (build != expectBuild)
+            problems << QStringLiteral("its bootloader reports build %1, not %2").arg(build).arg(expectBuild);
     }
     if (!problems.isEmpty()) {
         finish(false, QStringLiteral("check your zune"),

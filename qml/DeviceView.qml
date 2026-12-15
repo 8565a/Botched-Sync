@@ -185,7 +185,7 @@ Item {
             onClicked: root.confirmDeleteAllMusicFromZune()
         }
         LinkText {
-            visible: !device.busy && (dv.info.zune30 === true || dv.info.recovery === true)
+            visible: !device.busy && ((dv.info.firmwareModel || "") !== "" || dv.info.recovery === true)
             text: dv.info.recovery === true ? "restore firmware..." : "restore firmware"
                   + (dv.info.firmware ? " (now " + dv.info.firmware + ")" : "") + "..."
             color: dv.info.recovery === true ? theme.accent : theme.dim
