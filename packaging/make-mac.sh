@@ -42,6 +42,8 @@ export PKG_CONFIG_PATH="$BREW/opt/libgcrypt/lib/pkgconfig:$BREW/opt/libgpg-error
 cmake -S "$HERE" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" \
       -DLIBZUNE_DIR="$(cd "$HERE/../libzune" && pwd)"
+echo "mpv: $(pkg-config --libs mpv)"; ls -la "$(pkg-config --variable=libdir mpv)"/libmpv* || true
+grep -o '[^ ]*mpv[^ ]*' "$BUILD/CMakeFiles/zunesync.dir/link.txt" || echo "(mpv isn't on the link line)"
 cmake --build "$BUILD" --parallel "$(sysctl -n hw.ncpu)"
 
 APP="$BUILD/BotchedSync.app"
