@@ -2005,12 +2005,22 @@ QVariantList Library::duplicatesIn(const QVariantList &songs) const
             order.append(r);
         groups[r].append(i);
     }
+    // Keep the copy whose title is exactly the one in your collection, so a sync
+    // doesn't see it as missing and send it again.
+    QSet<QString> exact;
+    for (const Track &t : m_tracks)
+        exact.insert(normName(t.title));
+    QVector<bool> mine(n);
+    for (int i = 0; i < n; ++i)
+        mine[i] = exact.contains(normName(title[i]));
     QVariantList out;
     for (int r : std::as_const(order)) {
         QVector<int> g = groups.value(r);
         if (g.size() < 2)
             continue;
         std::sort(g.begin(), g.end(), [&](int a, int b) {
+            if (mine[a] != mine[b])
+                return bool(mine[a]);
             if (junk[a] != junk[b])
                 return !junk[a];                       // a clean title
             if (title[a].size() != title[b].size())
@@ -2330,6 +2340,48 @@ bool Library::hasSong(const QString &title, const QString &artist) const
         m_identitiesRev = m_revision;
     }
     return m_identities.contains(songIdentity(title, artist));
+}
+
+QVariantList Library::notOnZune(const QVariantList &songs, const QVariantList &zuneSongs) const
+{
+    QSet<QString> ids, titleLen;
+    QHash<QString, QVector<QString>> byAudio;   // album | length -> names on the Zune
+    for (const QVariant &v : zuneSongs) {
+        const QVariantMap z = v.toMap();
+        const QString title = z.value(QStringLiteral("title")).toString();
+        const QString name = normName(strippedTitle(title));
+        const QString len = z.value(QStringLiteral("length")).toString();
+        ids.insert(songIdentity(title, z.value(QStringLiteral("artist")).toString()));
+        if (!len.isEmpty()) {
+            titleLen.insert(name + QChar(0x1F) + len);   // songs left with "Unknown Artist"
+            byAudio[normName(z.value(QStringLiteral("album")).toString()) + QChar(0x1F) + len]
+                .append(junkTitle(title) ? QString() : name);
+        }
+    }
+    QVariantList out;
+    for (const QVariant &v : songs) {
+        const QVariantMap s = v.toMap();
+        const QString title = s.value(QStringLiteral("title")).toString();
+        if (ids.contains(songIdentity(title, s.value(QStringLiteral("artist")).toString()))
+            || ids.contains(songIdentity(title, s.value(QStringLiteral("albumArtist")).toString())))
+            continue;
+        const QString name = normName(strippedTitle(title));
+        const QString len = s.value(QStringLiteral("length")).toString();
+        if (!len.isEmpty()) {
+            if (titleLen.contains(name + QChar(0x1F) + len))
+                continue;
+            bool there = false;
+            for (const QString &z : byAudio.value(normName(s.value(QStringLiteral("album")).toString()) + QChar(0x1F) + len))
+                if (z.isEmpty() || z == name || (!name.isEmpty() && (z.startsWith(name) || name.startsWith(z)))) {
+                    there = true;   // the same song with a mangled or cut-off title
+                    break;
+                }
+            if (there)
+                continue;
+        }
+        out.append(v);
+    }
+    return out;
 }
 
 QVariantList Library::albumRepairs(const QVariantList &deviceSongs) const

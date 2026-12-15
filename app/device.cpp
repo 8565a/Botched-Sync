@@ -1400,10 +1400,16 @@ QString songIdentity(const QVariantMap &s)
 }
 } // namespace
 
-void Device::sendSongs(const QVariantList &songs)
+void Device::sendSongs(const QVariantList &songs, int alreadyOn)
 {
-    if (m_busy || songs.isEmpty() || !m_connected)
+    if (m_busy || !m_connected)
         return;
+    if (songs.isEmpty()) {
+        m_alreadyOn = alreadyOn;
+        if (alreadyOn > 0)
+            emit songsSent(0, 0, alreadyOn, QString());
+        return;
+    }
     QSet<QString> onZune;
     for (const QVariant &v : std::as_const(m_songs))
         onZune.insert(songIdentity(v.toMap()));
@@ -1416,7 +1422,7 @@ void Device::sendSongs(const QVariantList &songs)
             queued.insert(k);
         }
     }
-    m_alreadyOn = int(songs.size() - todo.size());
+    m_alreadyOn = int(songs.size() - todo.size()) + alreadyOn;
     if (todo.isEmpty()) {
         emit songsSent(0, 0, m_alreadyOn, QString());
         return;

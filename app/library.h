@@ -195,6 +195,9 @@ public:
     // For songs on the Zune (device.songs): the album each belongs in, from your
     // collection — { id, artist, album, albumArtist, genre, art } — for device.fixAlbums.
     Q_INVOKABLE QVariantList albumRepairs(const QVariantList &deviceSongs) const;
+    // The songs in `songs` the Zune doesn't have yet, judged the same way as the
+    // Zune's duplicates (so a copy kept there counts, and removed duplicates don't come back).
+    Q_INVOKABLE QVariantList notOnZune(const QVariantList &songs, const QVariantList &zuneSongs) const;
     Q_INVOKABLE int fixNumberedTitles();
     Q_INVOKABLE QVariantMap fileInfo(const QString &path) const;
     // Songs like this one (same artist and genre), shuffled, seed first.

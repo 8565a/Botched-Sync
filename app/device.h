@@ -119,7 +119,8 @@ public:
     Q_INVOKABLE void copySongs(const QVariantList &songs, const QString &destRoot);
     Q_INVOKABLE void cancel();   // stops a copy after the current song
     // Send songs from the collection (skips ones already on the Zune).
-    Q_INVOKABLE void sendSongs(const QVariantList &songs);
+    // alreadyOn: songs the caller already left out as being on the Zune (library.notOnZune).
+    Q_INVOKABLE void sendSongs(const QVariantList &songs, int alreadyOn = 0);
     // Delete videos / photos / podcasts / audiobooks (kind) from the Zune.
     Q_INVOKABLE void deleteMedia(const QVariantList &items, const QString &kind);
     bool canSendVideo() const { return true; }

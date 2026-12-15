@@ -481,7 +481,12 @@ Window {
             showMessage("your zune is busy", "Wait for what it's doing now (" + device.status + "), then try again.")
             return
         }
-        device.sendSongs(list)
+        sendNew(list)
+    }
+    // Only what isn't on the Zune yet (by the same rules as its duplicates check).
+    function sendNew(list) {
+        const todo = library.notOnZune(list, device.songs)
+        device.sendSongs(todo, list.length - todo.length)
     }
     // Your own videos: converted for the Zune and sent (the files here stay).
     function sendVideosToZune(list) {
@@ -785,7 +790,7 @@ Window {
             return
         }
         autoSyncing = automatic
-        device.sendSongs(list)
+        sendNew(list)
     }
     // Sats streamed for podcasts finished on the Zune: only problems get a message.
     Connections {
