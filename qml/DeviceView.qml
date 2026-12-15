@@ -186,19 +186,41 @@ Item {
         }
     }
 
+    // Search what's on the Zune (the section you're looking at): title, artist or album.
+    SearchBox {
+        id: zuneSearch
+        anchors { right: parent.right; top: parent.top }
+        placeholder: "search the zune's " + (dv.section === "music" ? "songs" : dv.section)
+    }
+    Text {
+        anchors { left: summary.right; leftMargin: 40; right: zuneSearch.left; rightMargin: 16; verticalCenter: zuneSearch.verticalCenter }
+        visible: zuneSearch.words.length > 0
+        elide: Text.ElideRight
+        text: dv.shown(dv.section === "music" ? device.songs : dv.otherItems).length + " matching \"" + zuneSearch.text.trim() + "\""
+        color: theme.dim
+        font.pixelSize: 13
+    }
+    onSectionChanged: zuneSearch.clear()
+    function shown(list) {
+        if (zuneSearch.words.length === 0) return list
+        return list.filter(function(s) {
+            return zuneSearch.matches([s.title, s.artist, s.album, s.show, s.albumArtist].filter(function(x) { return x }).join(" "))
+        })
+    }
+
     SongList {
         visible: dv.section !== "music"
-        anchors { left: summary.right; leftMargin: 40; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: summary.right; leftMargin: 40; right: parent.right; top: zuneSearch.bottom; topMargin: 14; bottom: parent.bottom }
         header: dv.section === "music" ? "" : dv.sectionInfo[dv.section].header
         artistHeader: dv.section === "music" ? "" : dv.sectionInfo[dv.section].artist
         albumHeader: "SIZE"
         columns: dv.section === "music" ? [] : dv.sectionInfo[dv.section].columns
         columnsKey: dv.section === "music" ? "" : "zune-" + dv.section
-        entries: dv.otherItems
+        entries: dv.shown(dv.otherItems)
         showArtist: true
         showAlbum: true
         showRating: false
-        emptyText: dv.section === "music" ? "" : dv.sectionInfo[dv.section].empty
+        emptyText: dv.section === "music" ? "" : zuneSearch.words.length > 0 ? "nothing matches" : dv.sectionInfo[dv.section].empty
         onContextMenu: (picked, x, y) => root.showMenu([
             { text: picked.length === 1 ? "delete from zune" : "delete " + picked.length + " from zune",
               action: function() { root.confirmDeleteMediaFromZune(picked, dv.section) } }
@@ -208,13 +230,13 @@ Item {
 
     SongList {
         visible: dv.section === "music"
-        anchors { left: summary.right; leftMargin: 40; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: summary.right; leftMargin: 40; right: parent.right; top: zuneSearch.bottom; topMargin: 14; bottom: parent.bottom }
         header: "ON YOUR ZUNE"
-        entries: device.songs
+        entries: dv.shown(device.songs)
         showArtist: true
         showAlbum: true
         showRating: false
-        emptyText: "no songs on this zune"
+        emptyText: zuneSearch.words.length > 0 ? "no songs on the zune match \"" + zuneSearch.text.trim() + "\"" : "no songs on this zune"
         onContextMenu: (picked, x, y) => root.showMenu(root.deviceSongMenu(picked), x, y)
         onDeletePressed: (picked) => root.confirmDeleteFromZune(picked)
     }
