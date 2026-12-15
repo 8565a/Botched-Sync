@@ -30,9 +30,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon, and Intel (which also runs on Apple Silicon Macs through Rosetta).
-        # GitHub is often short on Apple Silicon machines; the Intel one usually gets going.
-        runner: [macos-latest, macos-15-intel]
+        # Apple Silicon only: Homebrew no longer has ready-made Intel packages, so an Intel
+        # build would have to compile Qt and the rest from scratch (it failed). GitHub is
+        # sometimes short on Apple Silicon machines; then the build waits or tries again later.
+        runner: [macos-latest]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
