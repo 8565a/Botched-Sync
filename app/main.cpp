@@ -3,6 +3,7 @@
 #include "analyzer.h"
 #include "artfinder.h"
 #include "device.h"
+#include "firmware.h"
 #include "jellyfin.h"
 #include "library.h"
 #include "player.h"
@@ -168,6 +169,7 @@ int main(int argc, char *argv[])
 
     Library library;
     Device device;
+    Firmware firmware;                         // firmware image for a Zune restore
     Podcasts podcasts(&library);
     Player player;
     ArtFinder artFinder(&library);
@@ -189,6 +191,7 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("library"), &library);
     engine.rootContext()->setContextProperty(QStringLiteral("device"), &device);
+    engine.rootContext()->setContextProperty(QStringLiteral("firmware"), &firmware);
     engine.rootContext()->setContextProperty(QStringLiteral("podcasts"), &podcasts);
     engine.rootContext()->setContextProperty(QStringLiteral("player"), &player);
     engine.rootContext()->setContextProperty(QStringLiteral("artFinder"), &artFinder);

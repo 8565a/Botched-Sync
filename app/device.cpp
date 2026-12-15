@@ -3,6 +3,8 @@
 #include "device.h"
 
 #include "zune.h"
+#include "zunerestore.h"
+#include "firmwareplan.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -24,7 +26,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QElapsedTimer>
 #include <QSet>
+#include <QThread>
 #include <QTimer>
 #include <QSettings>
 #include <QDataStream>
@@ -1036,8 +1040,10 @@ void DeviceWorker::poll()
         return;
     }
 
-    // Still there? A failed storage read means it was unplugged.
-    if (zune_refresh_storage(m_dev) != 0) {
+    // Still there? A failed storage read means it was unplugged. (Recovery
+    // mode has no storage to read, so there it's a DeviceInfo read.)
+    ZrDeviceState state;
+    if (m_recovery ? zr_read_state(m_dev, &state) != 0 : zune_refresh_storage(m_dev) != 0) {
         m_live = nullptr;     // before it closes: cancel mustn't touch a closed Zune
         zune_sever(m_dev);
         m_dev = nullptr;
@@ -1045,6 +1051,8 @@ void DeviceWorker::poll()
         emit statusChanged(QStringLiteral("zune disconnected"));
         return;
     }
+    if (m_recovery)
+        return;
     emit storageChanged(double(zune_get_headroom(m_dev)), double(zune_get_capacity(m_dev)));
 }
 
@@ -1057,6 +1065,30 @@ void DeviceWorker::readDevice()
         return bytes >= 1e9 ? QStringLiteral("%1 GB").arg(bytes / 1e9, 0, 'f', 1)
                             : QStringLiteral("%1 MB").arg(bytes / 1e6, 0, 'f', bytes >= 1e7 ? 0 : 1);
     };
+
+    // Firmware version, and whether it can take a firmware restore.
+    ZrDeviceState state;
+    const bool stateOk = zr_read_state(m_dev, &state) == 0;
+    m_recovery = stateOk && state.recovery;
+    info.insert(QStringLiteral("firmware"), stateOk ? QString::fromLatin1(state.version) : QString());
+    info.insert(QStringLiteral("recovery"), m_recovery);
+    info.insert(QStringLiteral("canRestore"), stateOk && state.can_stage && state.can_commit);
+    info.insert(QStringLiteral("zune30"), zune_get_family(m_dev) == ZUNE_FAMILY_KEEL);
+
+    if (m_recovery) {
+        // The bootloader's USB recovery mode: no library, no sign-in, just the
+        // firmware channel. Reading the media database here would only stall it.
+        info.insert(QStringLiteral("name"), QStringLiteral("zune"));
+        info.insert(QStringLiteral("model"), QStringLiteral("recovery mode"));
+        info.insert(QStringLiteral("battery"), 0);
+        info.insert(QStringLiteral("authOk"), false);
+        emit statusChanged(QStringLiteral("your zune is in recovery mode"));
+        QVariantMap none;
+        for (const char *k : { "videos", "photos", "podcasts", "audiobooks" })
+            none.insert(QString::fromLatin1(k), QVariantList());
+        emit attached(info, QVariantList(), none);
+        return;
+    }
 
     info.insert(QStringLiteral("name"), fromC(zune_get_name(m_dev)));
     info.insert(QStringLiteral("model"), familyName(zune_get_family(m_dev)));
@@ -1266,6 +1298,139 @@ void DeviceWorker::readDevice()
     emit attached(info, songs, other);
 }
 
+namespace {
+void restoreStage(const char *stage, void *ctx)
+{
+    auto *w = static_cast<DeviceWorker *>(ctx);
+    emit w->statusChanged(QString::fromUtf8(stage));
+}
+} // namespace
+
+void DeviceWorker::restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild)
+{
+    auto finish = [this](bool ok, const QString &title, const QString &message) {
+        emit restoreDone(ok, title, message);
+    };
+    if (!m_dev) {
+        finish(false, QStringLiteral("plug in your zune"),
+               QStringLiteral("Connect the Zune, wait for it to show up here, then restore."));
+        return;
+    }
+    ZrDeviceState before;
+    if (zr_read_state(m_dev, &before) != 0) {
+        finish(false, QStringLiteral("the zune didn't answer"),
+               QStringLiteral("Unplug it, plug it back in, and try again."));
+        return;
+    }
+    // Built for the Zune 30 only. In recovery mode the Zune can't say which
+    // model it is; the dialog asks the user to confirm it's a Zune 30.
+    if (!before.recovery && zune_get_family(m_dev) != ZUNE_FAMILY_KEEL) {
+        finish(false, QStringLiteral("not for this zune"),
+               QStringLiteral("Firmware restore is for the Zune 30 (1st gen) only. This one is a %1.")
+                   .arg(familyName(zune_get_family(m_dev))));
+        return;
+    }
+    const int battery = before.recovery ? 0 : int(zune_get_battery(m_dev));
+    if (battery > 0 && battery < 30) {
+        finish(false, QStringLiteral("charge your zune first"),
+               QStringLiteral("The battery is at %1%. A restore mustn't lose power halfway, so let it charge "
+                              "to at least 30% (it charges while plugged in), then restore.").arg(battery));
+        return;
+    }
+
+    // The files, as C strings that live through the call.
+    QList<QByteArray> names, paths;
+    QVector<ZrFile> set;
+    QStringList sentNames;
+    for (const QVariant &v : files) {
+        const QVariantMap f = v.toMap();
+        names << f.value(QStringLiteral("name")).toString().toUtf8();
+        paths << QFile::encodeName(f.value(QStringLiteral("path")).toString());
+        sentNames << f.value(QStringLiteral("name")).toString();
+    }
+    for (int i = 0; i < files.size(); ++i)
+        set.append(ZrFile{ names.at(i).constData(), paths.at(i).constData(),
+                           files.at(i).toMap().value(QStringLiteral("verified")).toBool() ? 1 : 0 });
+
+    char err[512] = { 0 };
+    const int r = zr_flash_set(m_dev, set.constData(), int(set.size()), &restoreStage, this, err, sizeof(err));
+    if (r != ZR_OK) {
+        if (r == ZR_SEND_FAILED) {   // the connection may be in a bad way: start fresh
+            m_live = nullptr;
+            zr_forget(m_dev);
+            zune_sever(m_dev);
+            m_dev = nullptr;
+            emit detached();
+        }
+        emit statusChanged(m_dev ? QStringLiteral("connected") : QStringLiteral("plug in your zune"));
+        finish(false, QStringLiteral("the restore didn't start"), QString::fromUtf8(err));
+        return;
+    }
+
+    // Sent and committed: the Zune is installing and restarting.
+    m_live = nullptr;
+    zr_forget(m_dev);
+    zune_sever(m_dev);
+    m_dev = nullptr;
+    m_recovery = false;
+    emit detached();
+    emit statusChanged(sentNames.contains(QStringLiteral("eboot.bin"))
+                           ? QStringLiteral("installing. the zune restarts more than once; keep it plugged in...")
+                           : QStringLiteral("installing. your zune restarts by itself; keep it plugged in..."));
+
+    QElapsedTimer waited;
+    waited.start();
+    QThread::msleep(8000);   // let it drop off the bus before looking again
+    const qint64 limit = sentNames.contains(QStringLiteral("eboot.bin")) ? 8 * 60 * 1000 : 4 * 60 * 1000;
+    while (!m_dev && !m_quitting && waited.elapsed() < limit) {
+        m_dev = zune_breach();
+        if (!m_dev)
+            QThread::msleep(4000);
+    }
+    if (!m_dev) {
+        if (!m_quitting)
+            finish(false, QStringLiteral("your zune hasn't come back yet"),
+                   QStringLiteral("The firmware was sent and the Zune was told to install it, but it hasn't "
+                                  "reconnected yet. Leave it plugged in; installing can take a while, and it will "
+                                  "show up here when it's done. If the screen stays dark or stuck for more than ten "
+                                  "minutes, reset it (hold Back and Up) and restore again from recovery mode."));
+        return;
+    }
+    m_live = m_dev;
+    emit statusChanged(QStringLiteral("reading your zune..."));
+    readDevice();
+    ZrDeviceState after;
+    zr_read_state(m_dev, &after);
+    const QString now = QString::fromLatin1(after.version);
+    if (after.recovery) {
+        finish(false, QStringLiteral("your zune came back in recovery mode"),
+               QStringLiteral("The new system didn't start. Most likely the Zune's bootloader rejected a file or "
+                              "couldn't read it, and cleared the system area: your music and library stay, but "
+                              "the Zune's settings go back to their defaults. Rarely, if the disk itself looks "
+                              "damaged, the Zune erases all of it, music included (you'd have seen 'Clearing "
+                              "contents' on its screen). Restore the official firmware from here to get it going "
+                              "again; your collection here is untouched."));
+        return;
+    }
+    QStringList problems;
+    if (!expectNk.isEmpty() && !now.startsWith(expectNk))
+        problems << QStringLiteral("it reports firmware %1, not %2 as expected").arg(now, expectNk);
+    if (expectBuild > 0) {
+        const fwplan::RunningBoot boot = fwplan::runningBoot(now.toStdString());
+        if (boot.build != expectBuild)
+            problems << QStringLiteral("its bootloader reports build %1, not %2").arg(boot.build).arg(expectBuild);
+    }
+    if (!problems.isEmpty()) {
+        finish(false, QStringLiteral("check your zune"),
+               QStringLiteral("The Zune restarted, but %1. It may have kept its old files. Your collection here "
+                              "is untouched.").arg(problems.join(QStringLiteral(", and "))));
+        return;
+    }
+    finish(true, QStringLiteral("your zune is restored"),
+           QStringLiteral("It's running firmware %1. Your collection here is untouched; syncing works as before.")
+               .arg(now));
+}
+
 // ---- Device (UI thread) ----
 
 Device::Device(QObject *parent)
@@ -1360,6 +1525,13 @@ Device::Device(QObject *parent)
                 setBusy(false);
                 emit songsCopied(copied, failed, folder);
             });
+    connect(m_worker, &DeviceWorker::restoreDone, this,
+            [this](bool ok, const QString &title, const QString &message) {
+                m_restoring = false;
+                m_busy = false;
+                emit busyChanged();
+                emit restoreFinished(ok, title, message);
+            });
     connect(m_worker, &DeviceWorker::statusChanged, this, [this](const QString &s) {
         if (s == m_status)
             return;
@@ -1371,6 +1543,7 @@ Device::Device(QObject *parent)
 Device::~Device()
 {
     if (m_thread.isRunning()) {
+        m_worker->m_quitting = true;   // stop waiting on a restore that's restarting the Zune
         QMetaObject::invokeMethod(m_worker, "shutdown", Qt::BlockingQueuedConnection);
         m_thread.quit();
         m_thread.wait();
@@ -1624,6 +1797,26 @@ void Device::sendPodcasts(const QVariantList &episodes)
                 go();
         });
     }
+}
+
+void Device::restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild)
+{
+    if (m_busy) {
+        emit restoreFinished(false, QStringLiteral("the zune is busy"),
+                             QStringLiteral("Wait for what it's doing to finish, then restore."));
+        return;
+    }
+    if (!m_connected) {
+        emit restoreFinished(false, QStringLiteral("plug in your zune"),
+                             QStringLiteral("Connect the Zune, wait for it to show up here, then restore."));
+        return;
+    }
+    m_restoring = true;
+    setBusy(true);
+    emit busyChanged();   // restoring changed too
+    DeviceWorker *w = m_worker;
+    QMetaObject::invokeMethod(w, [w, files, expectNk, expectBuild] { w->restoreFirmware(files, expectNk, expectBuild); },
+                              Qt::QueuedConnection);
 }
 
 void Device::cancel()

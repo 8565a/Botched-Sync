@@ -109,7 +109,15 @@ Item {
         Text {
             width: parent.width
             wrapMode: Text.WordWrap
-            visible: dv.info.authOk === false
+            visible: dv.info.recovery === true
+            text: "your zune is in recovery mode. restore its firmware to get it going again."
+            color: theme.accent
+            font.pixelSize: 14
+        }
+        Text {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            visible: dv.info.authOk === false && dv.info.recovery !== true
             text: "connected, but the zune didn't accept the sign-in. check the key file at ~/.mtpz-data."
             color: theme.accent
             font.pixelSize: 14
@@ -175,6 +183,14 @@ Item {
             color: theme.dim
             font.pixelSize: 15
             onClicked: root.confirmDeleteAllMusicFromZune()
+        }
+        LinkText {
+            visible: !device.busy && (dv.info.zune30 === true || dv.info.recovery === true)
+            text: dv.info.recovery === true ? "restore firmware..." : "restore firmware"
+                  + (dv.info.firmware ? " (now " + dv.info.firmware + ")" : "") + "..."
+            color: dv.info.recovery === true ? theme.accent : theme.dim
+            font.pixelSize: 14
+            onClicked: root.openRestore()
         }
         Text {
             width: parent.width

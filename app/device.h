@@ -24,6 +24,7 @@ public:
     using QObject::QObject;
     std::atomic<bool> m_cancel{false};   // set from the UI thread to stop a long copy
     std::atomic<struct ZuneDevice *> m_live{nullptr};   // the open Zune, for zune_abort from the UI thread
+    std::atomic<bool> m_quitting{false}; // the app is closing: stop waiting for a restored Zune
 
 public slots:
     void begin();
@@ -53,6 +54,10 @@ public slots:
     void fixAlbums(const QVariantList &songs);
     // Songs that no album holds (the Zune shows them as "Unknown Album").
     void findOrphans();
+    // Install firmware files (zunerestore): files = [{name, path, verified}] in
+    // install order. Then wait for the Zune to restart, reconnect and check it
+    // reports expectNk (DeviceVersion prefix) and bootloader expectBuild (0 = no check).
+    void restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild);
 
 signals:
     void tracksDeleted(const QVariantList &deletedIds, int failed);
@@ -64,6 +69,7 @@ signals:
     void playCountsRead(const QVariantList &songs);
     void albumsFixed(int count);
     void orphansFound(const QVariantList &songs);
+    void restoreDone(bool ok, const QString &title, const QString &message);
     // other: {videos, photos, podcasts, audiobooks} lists
     void attached(const QVariantMap &info, const QVariantList &songs, const QVariantMap &other);
     void detached();
@@ -76,6 +82,7 @@ private:
 
     QTimer *m_timer = nullptr;
     struct ZuneDevice *m_dev = nullptr;
+    bool m_recovery = false;   // connected in the bootloader's USB recovery mode
 };
 
 class Device : public QObject
@@ -95,6 +102,8 @@ class Device : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     // True once sending video to the Zune is built (step 3: convert to WMV + transfer).
     Q_PROPERTY(bool canSendVideo READ canSendVideo CONSTANT)
+    // A firmware restore is running (the Zune drops off and comes back during it).
+    Q_PROPERTY(bool restoring READ restoring NOTIFY busyChanged)
 
 public:
     explicit Device(QObject *parent = nullptr);
@@ -137,6 +146,10 @@ public:
     // Songs on the Zune in no album ({id, title, artist, album, durationMs, trackNo});
     // answers with orphansFound.
     Q_INVOKABLE void findOrphans();
+    // Firmware restore: installs the files firmware.prepare() got (see firmware.h,
+    // zunerestore.h). Ends with restoreFinished.
+    Q_INVOKABLE void restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild);
+    bool restoring() const { return m_restoring; }
 
 signals:
     void connectedChanged();
@@ -154,6 +167,7 @@ signals:
     void playCountsRead(const QVariantList &songs);   // song maps + plays; empty if stopped
     void albumsFixed(int count);
     void orphansFound(const QVariantList &songs);
+    void restoreFinished(bool ok, const QString &title, const QString &message);
 
 private:
     QThread m_thread;
@@ -164,6 +178,7 @@ private:
     bool m_busy = false;
     int m_sending = 0;
     int m_alreadyOn = 0;          // skipped in the current song send            // videos waiting to be converted and sent
+    bool m_restoring = false;
     QNetworkAccessManager *m_net = nullptr;   // posters
     QVariantMap m_info;
     QVariantList m_songs;

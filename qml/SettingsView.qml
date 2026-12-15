@@ -314,6 +314,22 @@ Item {
                     font.pixelSize: 15
                     onClicked: root.confirmDeleteAllMusicFromZune()
                 }
+                ColumnHeader { text: "RESTORE AND FIRMWARE"; topPadding: 12 }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Reinstall a Zune 30's firmware, like the original Zune software's restore: for a Zune that "
+                          + "freezes, won't start, or is stuck in recovery mode. Also installs other firmware versions "
+                          + "and custom firmware."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    text: "restore your zune..."
+                    color: theme.accent
+                    font.pixelSize: 15
+                    onClicked: root.openRestore()
+                }
             }
             Column {
                 visible: settings.category === "music"

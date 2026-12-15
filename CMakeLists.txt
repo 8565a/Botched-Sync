@@ -93,6 +93,9 @@ qt_add_executable(zunesync
     app/main.cpp
     app/library.h app/library.cpp
     app/device.h app/device.cpp
+    app/firmware.h app/firmware.cpp
+    app/firmwareplan.h app/firmwareplan.cpp app/keelcatalog.h
+    app/zunerestore.h app/zunerestore.c
     app/podcasts.h app/podcasts.cpp
     app/player.h app/player.cpp
     app/artfinder.h app/artfinder.cpp
@@ -159,6 +162,7 @@ qt_add_resources(zunesync "qml"
         qml/DuplicatesDialog.qml
         qml/LiveDialog.qml
         qml/WrappedView.qml
+        qml/RestoreDialog.qml
         assets/botched-mark.png
         assets/botched-mark-small.png
         assets/botched-icon-256.png
@@ -176,6 +180,15 @@ target_compile_definitions(zunesync PRIVATE BOTCHED_BUILD_TIME="${BOTCHED_BUILD_
 target_link_libraries(zunesync PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Network Qt6::OpenGL Qt6::WebSockets
     PkgConfig::TAGLIB PkgConfig::MPV PkgConfig::CRYPTO libzune)
+# Firmware restore (app/zunerestore.c) talks PTP through libzune's own session,
+# so it needs libzune's internal headers (for that one file only).
+set_source_files_properties(app/zunerestore.c PROPERTIES
+    INCLUDE_DIRECTORIES "${LIBZUNE_DIR}/src;${LIBZUNE_DIR}/include"
+    COMPILE_DEFINITIONS _GNU_SOURCE)
+if(WIN32)
+    set_source_files_properties(app/zunerestore.c PROPERTIES COMPILE_OPTIONS
+        "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/compat/zune_win32.h;-I${CMAKE_CURRENT_SOURCE_DIR}/windows/compat")
+endif()
 if(WIN32)
     # A normal window app (no console), named BotchedSync.exe, with its icon,
     # UTF-8 file names and version info.

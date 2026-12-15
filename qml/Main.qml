@@ -911,6 +911,7 @@ Window {
     property var dialogData: null
     function openDialog(component, data) { closeMenu(); dialogData = data; dialog = component }
     function closeDialog() { dialog = null; dialogData = null }
+    function openRestore() { openDialog(restoreDialog, {}) }   // reinstall the Zune's firmware
     function showMessage(title, message) {
         openDialog(confirmDialog, { title: title, message: message, confirmText: "ok", cancelText: "" })
     }
@@ -1058,6 +1059,7 @@ Window {
         if (path !== "") artFinder.applyFile(artist, album, library.urlFromPath(path))
     }
     Component { id: tagFixDialog; TagFixDialog {} }
+    Component { id: restoreDialog; RestoreDialog {} }
 
     Connections {
         target: jellyfin
