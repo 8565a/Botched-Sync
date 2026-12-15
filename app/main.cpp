@@ -11,6 +11,7 @@
 #include "listenparty.h"
 #include "zuneprep.h"
 #include "playstats.h"
+#include "updater.h"
 #include "wallet.h"
 
 #include "mpvvideo.h"
@@ -159,6 +160,7 @@ int main(int argc, char *argv[])
     ListenParty party(&friendSync, &player);   // listening together
     ZunePrep zunePrep(&library);               // audiobooks made Zune-ready ahead of time
     PlayStats playStats;                       // what you listened to and watched, for "your year"
+    Updater updater;                           // the AppImage updates itself from GitHub Releases
     QObject::connect(&jellyfin, &Jellyfin::watchHistory, &playStats, &PlayStats::setJellyfinHistory);
 
     qmlRegisterType<MpvVideo>("BotchedSync", 1, 0, "MpvVideo");
@@ -176,6 +178,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("party"), &party);
     engine.rootContext()->setContextProperty(QStringLiteral("zunePrep"), &zunePrep);
     engine.rootContext()->setContextProperty(QStringLiteral("playStats"), &playStats);
+    engine.rootContext()->setContextProperty(QStringLiteral("updater"), &updater);
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;

@@ -137,9 +137,12 @@ time the app starts.
 `sudo apt install libfuse2t64` on Ubuntu 24.04 and newer (`libfuse2` on older
 Debian-based systems), or `sudo pacman -S fuse2` on Arch.
 
-**Update:** download the newer AppImage from Releases and open it once. Then
-Settings → about → **add to app launcher** again, so your app menu opens the new
-one. Your settings, collection and Zune key are kept.
+**Updates happen by themselves.** About a minute after it opens, and every 6
+hours, the AppImage checks this repository's Releases for a newer build,
+downloads it in the background and swaps it in place of its own file. The new
+version starts the next time you open Botched Sync, or right away with
+Settings → about → **restart now**. Your settings, collection and Zune key are
+kept. You can turn this off, or check by hand, in Settings → about → updates.
 
 ### Build from source
 

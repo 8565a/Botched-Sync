@@ -88,6 +88,7 @@ qt_add_executable(zunesync
     app/listenparty.h app/listenparty.cpp
     app/zuneprep.h app/zuneprep.cpp
     app/playstats.h app/playstats.cpp
+    app/updater.h app/updater.cpp
 )
 qt_add_resources(zunesync "qml"
     PREFIX "/"
@@ -140,6 +141,10 @@ qt_add_resources(zunesync "qml"
         assets/botched-mark-small.png
         assets/botched-icon-256.png
 )
+# When this copy was built (the AppImage updater compares it with GitHub's newest build).
+string(TIMESTAMP BOTCHED_BUILD_TIME "%Y-%m-%dT%H:%M:%SZ" UTC)
+target_compile_definitions(zunesync PRIVATE BOTCHED_BUILD_TIME="${BOTCHED_BUILD_TIME}")
+
 target_link_libraries(zunesync PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Concurrent Qt6::Network Qt6::OpenGL Qt6::WebSockets
     PkgConfig::TAGLIB PkgConfig::MPV PkgConfig::CRYPTO libzune)

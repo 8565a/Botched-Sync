@@ -1,0 +1,185 @@
+#include "updater.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QProcess>
+#include <QSettings>
+
+#include <cstdio>
+
+#ifndef BOTCHED_BUILD_TIME
+#define BOTCHED_BUILD_TIME ""
+#endif
+#ifndef BOTCHED_UPDATE_REPO
+#define BOTCHED_UPDATE_REPO "8565a/Botched-Sync"
+#endif
+
+namespace {
+QString appImage()
+{
+    return qEnvironmentVariable("APPIMAGE");
+}
+// When this copy was made: the newest AppImage we installed, or the build time.
+QDateTime installedTime()
+{
+    const QDateTime stored = QSettings().value(QStringLiteral("update/installed")).toDateTime();
+    const QDateTime built = QDateTime::fromString(QString::fromLatin1(BOTCHED_BUILD_TIME), Qt::ISODate);   // "...Z": UTC
+    if (stored.isValid() && (!built.isValid() || stored > built))
+        return stored;
+    return built;
+}
+}
+
+Updater::Updater(QObject *parent) : QObject(parent)
+{
+    if (!available()) {
+        m_state = QStringLiteral("not an AppImage");
+        return;
+    }
+    m_timer.setInterval(6 * 60 * 60 * 1000);
+    connect(&m_timer, &QTimer::timeout, this, [this] { if (automatic()) check(); });
+    m_timer.start();
+    QTimer::singleShot(45 * 1000, this, [this] { if (automatic()) check(); });   // once things have settled
+}
+
+bool Updater::available() const
+{
+    return !appImage().isEmpty() && QFileInfo(appImage()).isFile();
+}
+
+bool Updater::automatic() const
+{
+    return QSettings().value(QStringLiteral("update/automatic"), true).toBool();
+}
+
+void Updater::setAutomatic(bool on)
+{
+    QSettings().setValue(QStringLiteral("update/automatic"), on);
+    emit changed();
+}
+
+QNetworkAccessManager *Updater::net()
+{
+    if (!m_net)
+        m_net = new QNetworkAccessManager(this);
+    return m_net;
+}
+
+void Updater::set(const QString &state, const QString &detail)
+{
+    m_state = state;
+    m_detail = detail;
+    emit changed();
+}
+
+void Updater::check()
+{
+    if (!available() || m_reply || m_state == QLatin1String("ready"))
+        return;
+    set(QStringLiteral("checking"), QStringLiteral("looking for a newer version..."));
+    QNetworkRequest req(QUrl(QStringLiteral("https://api.github.com/repos/" BOTCHED_UPDATE_REPO "/releases?per_page=20")));
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setRawHeader("User-Agent", "BotchedSync-updater");
+    req.setTransferTimeout(20000);
+    QNetworkReply *reply = net()->get(req);
+    m_reply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        m_reply = nullptr;
+        if (reply->error() != QNetworkReply::NoError) {
+            set(QStringLiteral("problem"), QStringLiteral("couldn't check for updates (%1)").arg(reply->errorString()));
+            return;
+        }
+        // the newest AppImage in any release (pre-releases too)
+        QString url, name;
+        QDateTime newest;
+        for (const QJsonValue &rv : QJsonDocument::fromJson(reply->readAll()).array()) {
+            const QJsonObject r = rv.toObject();
+            if (r.value(QStringLiteral("draft")).toBool())
+                continue;
+            for (const QJsonValue &av : r.value(QStringLiteral("assets")).toArray()) {
+                const QJsonObject a = av.toObject();
+                const QString n = a.value(QStringLiteral("name")).toString();
+                if (!n.endsWith(QLatin1String("-x86_64.AppImage")))
+                    continue;
+                const QDateTime when = QDateTime::fromString(a.value(QStringLiteral("updated_at")).toString(), Qt::ISODate);
+                if (!newest.isValid() || when > newest) {
+                    newest = when;
+                    url = a.value(QStringLiteral("browser_download_url")).toString();
+                    name = n;
+                }
+            }
+        }
+        const QDateTime mine = installedTime();
+        // 30 minutes of slack: a build is uploaded a little after it's made
+        if (url.isEmpty() || (mine.isValid() && newest <= mine.addSecs(30 * 60))) {
+            set(QStringLiteral("up to date"), QStringLiteral("you have the newest version"));
+            return;
+        }
+        download(url, name, newest);
+    });
+}
+
+void Updater::download(const QString &url, const QString &name, const QDateTime &when)
+{
+    const QString target = appImage();
+    const QString part = target + QStringLiteral(".update");
+    auto *file = new QFile(part, this);
+    if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        set(QStringLiteral("problem"), QStringLiteral("couldn't save the update next to %1").arg(target));
+        delete file;
+        return;
+    }
+    set(QStringLiteral("downloading"), QStringLiteral("getting %1...").arg(name));
+    m_progress = 0;
+    QNetworkRequest req{QUrl(url)};
+    req.setRawHeader("User-Agent", "BotchedSync-updater");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = net()->get(req);
+    m_reply = reply;
+    connect(reply, &QNetworkReply::readyRead, this, [reply, file] { file->write(reply->readAll()); });
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64 total) {
+        m_progress = total > 0 ? double(got) / double(total) : 0;
+        emit changed();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, file, part, target, name, when] {
+        reply->deleteLater();
+        m_reply = nullptr;
+        file->write(reply->readAll());
+        file->close();
+        const bool ok = reply->error() == QNetworkReply::NoError && file->size() > 10 * 1024 * 1024;
+        file->deleteLater();
+        if (!ok) {
+            QFile::remove(part);
+            set(QStringLiteral("problem"), QStringLiteral("the update didn't download (%1)").arg(reply->errorString()));
+            return;
+        }
+        QFile::setPermissions(part, QFile::permissions(target) | QFileDevice::ExeOwner | QFileDevice::ExeUser
+                                        | QFileDevice::ExeGroup | QFileDevice::ExeOther);
+        // Linux lets a running program's file be replaced: this copy keeps running,
+        // the new one starts next time (from the same place, so the app menu still works).
+        if (::rename(QFile::encodeName(part).constData(), QFile::encodeName(target).constData()) != 0) {
+            QFile::remove(part);
+            set(QStringLiteral("problem"), QStringLiteral("couldn't replace %1").arg(target));
+            return;
+        }
+        QSettings().setValue(QStringLiteral("update/installed"), when);
+        m_progress = 1;
+        set(QStringLiteral("ready"), QStringLiteral("updated to %1: it starts the next time you open Botched Sync").arg(name));
+    });
+}
+
+void Updater::restart()
+{
+    if (m_state != QLatin1String("ready"))
+        return;
+    QProcess::startDetached(appImage(), {});
+    QCoreApplication::quit();
+}

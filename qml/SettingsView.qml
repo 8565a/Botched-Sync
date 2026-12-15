@@ -874,6 +874,50 @@ Item {
                     onClicked: root.showSetup = true
                 }
                 Item { width: 1; height: 4 }
+                ColumnHeader { text: "UPDATES" }
+                Column {
+                    width: parent.width
+                    spacing: 8
+                    Pivot {
+                        visible: updater.available
+                        items: ["update by itself", "don't"]
+                        current: updater.automatic ? "update by itself" : "don't"
+                        size: 18
+                        weight: Font.Normal
+                        onPicked: (name) => updater.automatic = (name === "update by itself")
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: !updater.available
+                              ? "This copy was built from source. Update it with: cd ~/zune/zunesync && git pull && bash setup.sh"
+                              : updater.state === "downloading"
+                                ? updater.detail + "  " + Math.round(updater.progress * 100) + "%"
+                                : updater.detail !== "" ? updater.detail
+                                : updater.automatic ? "Botched Sync checks GitHub for a newer version a minute after it opens and every 6 hours, "
+                                                      + "downloads it in the background, and uses it the next time it opens."
+                                                    : "Updates are off. Check by hand below."
+                        color: updater.state === "ready" ? theme.accent : theme.dim
+                        font.pixelSize: 13
+                    }
+                    Row {
+                        visible: updater.available
+                        spacing: 24
+                        LinkText {
+                            visible: updater.state !== "ready" && updater.state !== "downloading" && updater.state !== "checking"
+                            text: "check for updates now"
+                            font.pixelSize: 15
+                            onClicked: updater.check()
+                        }
+                        LinkText {
+                            visible: updater.state === "ready"
+                            text: "restart now"
+                            font.pixelSize: 15
+                            onClicked: updater.restart()
+                        }
+                    }
+                }
+                Item { width: 1; height: 4 }
                 ColumnHeader { text: "APP LAUNCHER" }
                 Column {
                     id: launcher
