@@ -10,6 +10,8 @@
 #include <QRegularExpression>
 #include <QSharedPointer>
 #include <taglib/fileref.h>
+#include <taglib/tag.h>
+#include <taglib/tstring.h>
 #include <taglib/audioproperties.h>
 #include <QDir>
 #include <QImage>
@@ -808,6 +810,20 @@ void DeviceWorker::copyTracks(const QVariantList &songs, const QString &destRoot
 
         if (zune_extract_track(m_dev, id, QFile::encodeName(dest).constData()) == 0) {
             ++copied;
+            // The Zune keeps song info in its own list, so the file may have none:
+            // write it in, or the title would come from the file name ("08 Song").
+            TagLib::FileRef f(QFile::encodeName(dest).constData());
+            if (!f.isNull() && f.tag()) {
+                TagLib::Tag *tag = f.tag();
+                auto ts = [](const QString &q) { return TagLib::String(q.toUtf8().constData(), TagLib::String::UTF8); };
+                bool dirty = false;
+                if (tag->title().isEmpty()) { tag->setTitle(ts(s.value(QStringLiteral("title")).toString())); dirty = true; }
+                if (tag->artist().isEmpty()) { tag->setArtist(ts(s.value(QStringLiteral("artist")).toString())); dirty = true; }
+                if (tag->album().isEmpty()) { tag->setAlbum(ts(s.value(QStringLiteral("album")).toString())); dirty = true; }
+                if (tag->track() == 0 && trackNo > 0) { tag->setTrack(uint(trackNo)); dirty = true; }
+                if (dirty)
+                    f.save();
+            }
             // Album art from the Zune, once per album folder (best effort).
             const QString cover = dir + QStringLiteral("/cover.jpg");
             if (!QFileInfo::exists(cover)

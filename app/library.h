@@ -189,6 +189,10 @@ public:
     Q_INVOKABLE QVariantMap tagsFor(const QStringList &paths) const;
     // Writes only the fields in `changes`. Returns "" or an error message.
     Q_INVOKABLE QString editTags(const QStringList &paths, const QVariantMap &changes);
+    // Songs whose title has track numbers stuck on the front ("08 - 08 - Song",
+    // or "08 - Song" on track 8), and fixing their title tags. Returns how many.
+    Q_INVOKABLE int numberedTitles() const;
+    Q_INVOKABLE int fixNumberedTitles();
     Q_INVOKABLE QVariantMap fileInfo(const QString &path) const;
     // Songs like this one (same artist and genre), shuffled, seed first.
     Q_INVOKABLE QVariantList smartDj(const QString &path) const;

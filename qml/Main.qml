@@ -9,7 +9,7 @@ Window {
     minimumWidth: 1000
     minimumHeight: 640
     visible: true
-    title: nowPlaying ? nowPlaying.title + " - Botched Sync" : "Botched Sync"
+    title: nowPlaying && nowPlaying.title ? nowPlaying.title + " - Botched Sync" : "Botched Sync"
     color: theme.bg
 
     QtObject {

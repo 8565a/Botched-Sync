@@ -24,6 +24,7 @@
 #include <QtConcurrent/QtConcurrent>
 
 #include <QLocale>
+#include <QMap>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTextStream>
@@ -119,10 +120,32 @@ QString picksFile()
     return dir + QStringLiteral("/zune-sync-picks.json");
 }
 
+// Track numbers that ended up in a title ("08 - 08 - Song", "08 - Song (2)"): a file
+// with no title tag gets its name as the title, and copying it back and forth used
+// to stack them up. Only "NN - " (with the dash) and a trailing " (2)" go.
+QString strippedTitle(const QString &title)
+{
+    static const QRegularExpression prefix(QStringLiteral("^(?:\\d{1,3}\\s*[-\u2013]\\s*)+"));
+    static const QRegularExpression copyNo(QStringLiteral("\\s*\\(\\d{1,2}\\)$"));
+    QString t = title;
+    t.remove(copyNo);
+    const QString rest = QString(t).remove(prefix);
+    return rest.trimmed().isEmpty() ? t.trimmed() : rest.trimmed();
+}
+
+// A title from a file name (no title tag): "08 Song", "08. Song", "08 - Song" -> "Song".
+QString titleFromFileName(const QString &baseName)
+{
+    static const QRegularExpression lead(QStringLiteral("^\\d{1,3}\\s*[.]\\s+|^\\d{2}\\s+(?=\\D)"));
+    QString t = strippedTitle(baseName);
+    const QString rest = QString(t).remove(lead).trimmed();
+    return rest.isEmpty() ? t : rest;
+}
+
 // One song, whatever the spelling: matches songs on the Zune and deleted songs.
 QString songIdentity(const QString &title, const QString &artist)
 {
-    return normName(title) + QChar(0x1F) + normName(artist);
+    return normName(strippedTitle(title)) + QChar(0x1F) + normName(artist);
 }
 
 bool keyLess(const QString &a, const QString &b)
@@ -886,7 +909,7 @@ ScanResult Library::runScan(LibraryFolders folders, QHash<QString, Track> cache,
             t.mtime = mtime;
             probeFile(path, t);
             if (t.title.isEmpty())
-                t.title = fi.completeBaseName();
+                t.title = titleFromFileName(fi.completeBaseName());
             if (t.artist.isEmpty())
                 t.artist = QStringLiteral("Unknown Artist");
             if (t.album.isEmpty())
@@ -1500,7 +1523,7 @@ QString Library::editTags(const QStringList &paths, const QVariantMap &changes)
         fresh.mtime = fi.lastModified().toSecsSinceEpoch();
         probeFile(path, fresh);
         if (fresh.title.isEmpty())
-            fresh.title = fi.completeBaseName();
+            fresh.title = titleFromFileName(fi.completeBaseName());
         if (fresh.artist.isEmpty())
             fresh.artist = QStringLiteral("Unknown Artist");
         if (fresh.album.isEmpty())
@@ -1587,6 +1610,49 @@ QVariantList Library::smartDj(const QString &path) const
 }
 
 // ---- playlists ----
+
+namespace {
+bool numberedTitle(const Track &t)
+{
+    static const QRegularExpression twice(QStringLiteral("^\\d{1,3}\\s*-\\s*\\d{1,3}\\s*-\\s*"));
+    static const QRegularExpression once(QStringLiteral("^(\\d{1,3})\\s*-\\s*\\S"));
+    if (strippedTitle(t.title) == t.title)
+        return false;
+    if (twice.match(t.title).hasMatch())
+        return true;
+    const QRegularExpressionMatch m = once.match(t.title);
+    return m.hasMatch() && t.trackNo > 0 && m.captured(1).toInt() == t.trackNo;
+}
+} // namespace
+
+int Library::numberedTitles() const
+{
+    int n = 0;
+    for (const Track &t : m_tracks)
+        if (numberedTitle(t))
+            ++n;
+    return n;
+}
+
+int Library::fixNumberedTitles()
+{
+    QMap<QString, QStringList> byTitle;   // clean title -> files (copies of one song go together)
+    int count = 0;
+    for (const Track &t : std::as_const(m_tracks))
+        if (numberedTitle(t)) {
+            byTitle[strippedTitle(t.title)].append(t.path);
+            ++count;
+        }
+    int failed = 0;
+    for (auto it = byTitle.constBegin(); it != byTitle.constEnd(); ++it) {
+        QVariantMap change;
+        change.insert(QStringLiteral("title"), it.key());
+        const QString err = editTags(it.value(), change);
+        if (!err.isEmpty())
+            failed += int(err.count(QLatin1Char(','))) + 1;
+    }
+    return count - failed;
+}
 
 QString Library::playlistDir() const
 {
@@ -1794,6 +1860,13 @@ QVariantList Library::findDuplicates(bool acrossAlbums) const
                     return !lesserAlbum(x);                       // studio album first
                 if (x.year > 0 && y.year > 0 && x.year != y.year)
                     return x.year < y.year;                       // then the original (earlier) release
+                if (strippedTitle(x.title).size() != x.title.size() || strippedTitle(y.title).size() != y.title.size()) {
+                    const bool xc = strippedTitle(x.title) == x.title, yc = strippedTitle(y.title) == y.title;
+                    if (xc != yc)
+                        return xc;                                // a clean title over "08 - 08 - …"
+                    if (x.title.size() != y.title.size())
+                        return x.title.size() < y.title.size();
+                }
                 if (x.size != y.size)
                     return x.size > y.size;                       // then the better-quality file
                 if (worse(x.path) != worse(y.path))

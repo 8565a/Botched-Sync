@@ -165,6 +165,20 @@ Item {
                 }
                 ColumnHeader { text: "DUPLICATES" }
                 LinkText {
+                    readonly property int count: library.revision >= 0 ? library.numberedTitles() : 0
+                    visible: count > 0
+                    text: "fix " + count + (count === 1 ? " title" : " titles") + " with track numbers stuck on the front"
+                    color: theme.accent
+                    font.pixelSize: 16
+                    enabled: !library.scanning
+                    onClicked: {
+                        const n = library.fixNumberedTitles()
+                        root.showMessage("titles fixed", n + (n === 1 ? " song's title was" : " songs' titles were")
+                                         + " cleaned up, like \"08 - 08 - Song\" to \"Song\". Now find duplicate songs "
+                                         + "to clear out the extra copies.")
+                    }
+                }
+                LinkText {
                     text: "find duplicate songs"
                     color: theme.accent
                     font.pixelSize: 16
