@@ -64,7 +64,8 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
               --title "Botched Sync for Mac (latest build)" \
-              --notes "Botched Sync for Mac: the arm64 files are for Apple Silicon (M1 and newer), x86_64 for Intel Macs. Download the .dmg, open it and drag Botched Sync into Applications. The first time, right-click it and choose Open (it isn't signed with an Apple developer ID). The app keeps itself up to date from this page. Early: the Zune connection on a Mac hasn't been tried much yet."
+              --notes "Botched Sync for Mac: the arm64 files are for Apple Silicon (M1 and newer), x86_64 for Intel Macs. Download the .dmg, open it and drag Botched Sync into Applications. The first time, right-click it and choose Open (it isn't signed with an Apple developer ID). The app keeps itself up to date from this page. Early: the Zune connection on a Mac hasn't been tried much yet." \
+              || gh release view "$TAG" >/dev/null   # the other chip's build made it first
           fi
           # the .zip is what copies of the app update from; its label is the commit it was built from
           for f in dist/*.zip; do gh release upload "$TAG" "$f#$GITHUB_SHA" --clobber; done
