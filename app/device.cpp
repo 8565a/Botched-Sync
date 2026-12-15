@@ -256,9 +256,11 @@ static void linkAlbums(ZuneDevice *m_dev, const QHash<QString, SentAlbum> &album
                 break;
             }
         }
-        if (!albumId)
+        if (!albumId) {
+            QVector<uint32_t> ids = a.ids;
             albumId = zune_forge_album(m_dev, a.name.toUtf8().constData(), a.artist.toUtf8().constData(),
-                                       a.genre.toUtf8().constData(), a.ids.data(), int(a.ids.size()));
+                                       a.genre.toUtf8().constData(), ids.data(), int(ids.size()));
+        }
         if (!albumId)
             continue;
         if (const uint32_t aid = artistId(a.artist))
