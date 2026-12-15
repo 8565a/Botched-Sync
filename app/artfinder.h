@@ -36,7 +36,7 @@ class ArtFinder : public QObject
 public:
     explicit ArtFinder(Library *library, QObject *parent = nullptr);
 
-    bool busy() const { return m_bulkActive || m_inFlight || !m_queue.isEmpty(); }
+    bool busy() const { return m_bulkActive || m_fixActive || m_inFlight || !m_queue.isEmpty(); }
     QString status() const { return m_status; }
 
     // Search for an album; answers with results(). Each result:
@@ -50,6 +50,13 @@ public:
     // Fill in every album without art where the match is exact.
     Q_INVOKABLE void findMissing();
     Q_INVOKABLE void cancel();
+
+    // ---- tag fixer ----
+    // Looks each album (library.messyAlbums / albumForTags) up on MusicBrainz and works out
+    // what to fix: track and disc numbers, year, numbers stuck on titles, spelling, album
+    // artist, Unknown Artist. Nothing is changed here: answers with tagFixes() for you
+    // to look over (library.applyTagFixes writes the ones you keep).
+    Q_INVOKABLE void fixTags(const QVariantList &albums);
 
     // ---- TV show and movie covers (need the user's TMDB or TheTVDB key) ----
     // Looks up every show/movie without a cover (each at most once per session).
@@ -76,6 +83,8 @@ signals:
     void results(const QString &artist, const QString &album, const QVariantList &results, const QString &error);
     void applied(const QString &artist, const QString &album, bool ok, const QString &message);
     void bulkFinished(int found, int notFound);
+    // albums: [{ artist, album, mbArtist, mbAlbum, mbYear, fixes: [{ path, title, changes, what }] }]
+    void tagFixes(const QVariantList &albums, int checked, int notFound, bool stopped);
     void posterResult(const QString &kind, const QString &name, bool found, const QString &message);
     void statusChanged();
     void requestCoversChanged();
@@ -97,6 +106,8 @@ private:
     void fetchCover(const QUrl &url, std::function<void(const QByteArray &)> done);
     bool saveCover(const QString &artist, const QString &album, const QByteArray &imageData);
     void bulkNext();
+    void fixNext();
+    void fixFromRelease(const QVariantMap &album, const QStringList &releaseIds, int index);
     void setStatus(const QString &s);
     void posterNext();
     void lookupPoster(const QString &kind, const QString &name, std::function<void(const QString &imageUrl, const QString &error)> done);
@@ -127,6 +138,11 @@ private:
     QVariantList m_bulkAlbums;
     int m_bulkIndex = 0, m_found = 0, m_notFound = 0;
     QString m_status;
+
+    // tag fixer
+    bool m_fixActive = false;
+    QVariantList m_fixAlbums, m_fixResults;
+    int m_fixIndex = 0, m_fixMissed = 0;
 
     // video covers
     QList<QPair<QString, QString>> m_posterQueue;   // (kind, name)

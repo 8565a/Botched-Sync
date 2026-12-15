@@ -2384,6 +2384,201 @@ QVariantList Library::notOnZune(const QVariantList &songs, const QVariantList &z
     return out;
 }
 
+// ---- genre cleanup ----
+
+namespace {
+// "Hip-Hop", "Hip Hop", "hip hop", "HipHop" -> "hiphop"; "R&B", "RnB", "Rhythm and Blues" -> "rnb"
+QString genreKey(const QString &g)
+{
+    QString s = g.normalized(QString::NormalizationForm_KD).toLower();
+    s.replace(QLatin1Char('&'), QStringLiteral(" and "));
+    s.replace(QRegularExpression(QStringLiteral("\\bn\\b")), QStringLiteral(" and "));   // "rock n roll"
+    QString k;
+    for (const QChar c : std::as_const(s))
+        if (c.isLetterOrNumber())
+            k += c;
+    static const QHash<QString, QString> same = {
+        {QStringLiteral("randb"), QStringLiteral("rnb")},
+        {QStringLiteral("rhythmandblues"), QStringLiteral("rnb")},
+        {QStringLiteral("rb"), QStringLiteral("rnb")},
+        {QStringLiteral("rockandroll"), QStringLiteral("rocknroll")},
+        {QStringLiteral("rocknroll"), QStringLiteral("rocknroll")},
+        {QStringLiteral("hiphoprap"), QStringLiteral("hiphop")},
+        {QStringLiteral("raphiphop"), QStringLiteral("hiphop")},
+        {QStringLiteral("altrock"), QStringLiteral("alternativerock")},
+        {QStringLiteral("alternrock"), QStringLiteral("alternativerock")},
+        {QStringLiteral("alternative"), QStringLiteral("alternative")},
+        {QStringLiteral("electronica"), QStringLiteral("electronica")},
+        {QStringLiteral("soundtracks"), QStringLiteral("soundtrack")},
+        {QStringLiteral("ost"), QStringLiteral("soundtrack")},
+    };
+    return same.value(k, k);
+}
+}
+
+QVariantList Library::genreGroups() const
+{
+    QHash<QString, QHash<QString, int>> byKey;   // key -> spelling -> songs
+    for (const Track &t : m_tracks) {
+        const QString g = t.genre.trimmed();
+        if (g.isEmpty())
+            continue;
+        byKey[genreKey(g)][g] += 1;
+    }
+    QVariantList out;
+    for (auto it = byKey.constBegin(); it != byKey.constEnd(); ++it) {
+        if (it.key().isEmpty() || it.value().size() < 2)
+            continue;
+        QList<QPair<QString, int>> v;
+        int total = 0;
+        for (auto s = it.value().constBegin(); s != it.value().constEnd(); ++s) {
+            v.append({s.key(), s.value()});
+            total += s.value();
+        }
+        std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) {
+            return a.second != b.second ? a.second > b.second : a.first < b.first;
+        });
+        QVariantList variants;
+        for (const auto &p : v) {
+            QVariantMap m;
+            m.insert(QStringLiteral("name"), p.first);
+            m.insert(QStringLiteral("songs"), p.second);
+            variants.append(m);
+        }
+        QVariantMap g;
+        g.insert(QStringLiteral("name"), v.first().first);
+        g.insert(QStringLiteral("songs"), total);
+        g.insert(QStringLiteral("variants"), variants);
+        out.append(g);
+    }
+    std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(QStringLiteral("songs")).toInt() > b.toMap().value(QStringLiteral("songs")).toInt();
+    });
+    return out;
+}
+
+QString Library::renameGenres(const QStringList &from, const QString &to)
+{
+    const QString name = to.trimmed();
+    if (name.isEmpty())
+        return QStringLiteral("the new genre name is empty");
+    QSet<QString> names;
+    for (const QString &f : from)
+        names.insert(f.trimmed());
+    QVariantList fixes;
+    for (const Track &t : std::as_const(m_tracks))
+        if (names.contains(t.genre.trimmed()) && t.genre != name)
+            fixes.append(QVariantMap{{QStringLiteral("path"), t.path},
+                                     {QStringLiteral("changes"), QVariantMap{{QStringLiteral("genre"), name}}}});
+    return applyTagFixes(fixes);
+}
+
+// ---- tag fixer ----
+
+namespace {
+QVariantMap trackForTags(const Track &t)
+{
+    QVariantMap m;
+    m.insert(QStringLiteral("path"), t.path);
+    m.insert(QStringLiteral("title"), t.title);
+    m.insert(QStringLiteral("artist"), t.artist);
+    m.insert(QStringLiteral("albumArtist"), t.albumArtist);
+    m.insert(QStringLiteral("album"), t.album);
+    m.insert(QStringLiteral("trackNo"), t.trackNo);
+    m.insert(QStringLiteral("disc"), t.disc);
+    m.insert(QStringLiteral("year"), t.year);
+    m.insert(QStringLiteral("durationMs"), t.durationMs);
+    return m;
+}
+}
+
+QVariantList Library::messyAlbums() const
+{
+    QHash<QString, QVariantMap> by;
+    QHash<QString, bool> messy;
+    QStringList order;
+    for (const Track &t : m_tracks) {
+        if (t.album.trimmed().isEmpty() || t.album.compare(QLatin1String("Unknown Album"), Qt::CaseInsensitive) == 0)
+            continue;   // nothing to look the album up by
+        const QString artist = displayArtist(t);
+        const QString key = artist.toLower() + QChar(0x1F) + t.album.toLower();
+        if (!by.contains(key)) {
+            order << key;
+            by.insert(key, QVariantMap{{QStringLiteral("artist"), artist}, {QStringLiteral("album"), t.album},
+                                       {QStringLiteral("tracks"), QVariantList()}});
+        }
+        QVariantMap &a = by[key];
+        QVariantList tracks = a.value(QStringLiteral("tracks")).toList();
+        tracks.append(trackForTags(t));
+        a.insert(QStringLiteral("tracks"), tracks);
+        if (t.year <= 0 || t.trackNo <= 0 || t.albumArtist.trimmed().isEmpty() || junkTitle(t.title)
+            || t.artist.compare(QLatin1String("Unknown Artist"), Qt::CaseInsensitive) == 0)
+            messy[key] = true;
+    }
+    QVariantList out;
+    for (const QString &k : std::as_const(order))
+        if (messy.value(k))
+            out.append(by.value(k));
+    return out;
+}
+
+QVariantMap Library::albumForTags(const QString &artist, const QString &album) const
+{
+    QVariantList tracks;
+    const QString a = artist.toLower(), b = album.toLower();
+    for (const Track &t : m_tracks)
+        if (t.album.toLower() == b && (a.isEmpty() || displayArtist(t).toLower() == a))
+            tracks.append(trackForTags(t));
+    if (tracks.isEmpty())
+        return {};
+    return QVariantMap{{QStringLiteral("artist"), artist}, {QStringLiteral("album"), album},
+                       {QStringLiteral("tracks"), tracks}};
+}
+
+QString Library::applyTagFixes(const QVariantList &fixes)
+{
+    QStringList failed;
+    int done = 0;
+    for (const QVariant &v : fixes) {
+        const QVariantMap f = v.toMap();
+        const QString path = f.value(QStringLiteral("path")).toString();
+        const QVariantMap changes = f.value(QStringLiteral("changes")).toMap();
+        if (path.isEmpty() || changes.isEmpty())
+            continue;
+        if (!writeTags(path, changes)) {
+            failed << QFileInfo(path).fileName();
+            continue;
+        }
+        ++done;
+        const int idx = m_indexByPath.value(path, -1);
+        if (idx < 0)
+            continue;
+        Track &t = m_tracks[idx];
+        const QFileInfo fi(path);
+        Track fresh;
+        fresh.path = path;
+        fresh.size = fi.size();
+        fresh.mtime = fi.lastModified().toSecsSinceEpoch();
+        probeFile(path, fresh);
+        if (fresh.title.isEmpty())
+            fresh.title = titleFromFileName(fi.completeBaseName());
+        if (fresh.artist.isEmpty())
+            fresh.artist = QStringLiteral("Unknown Artist");
+        if (fresh.album.isEmpty())
+            fresh.album = QStringLiteral("Unknown Album");
+        fresh.art = t.art;
+        t = fresh;
+    }
+    if (done > 0) {
+        saveCache();
+        ++m_revision;
+        emit changed();
+    }
+    if (failed.isEmpty())
+        return QString();
+    return QStringLiteral("couldn't save changes to: ") + failed.join(QStringLiteral(", "));
+}
+
 QVariantList Library::albumRepairs(const QVariantList &deviceSongs) const
 {
     // Songs the Zune has in no album often say "Unknown Artist" too, so besides

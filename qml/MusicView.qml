@@ -187,7 +187,8 @@ Item {
             entries: music.genreNames
             current: music.selGenre
             onPicked: (name) => music.selGenre = name
-            onContextMenu: (name, x, y) => root.showMenu(root.songMenu(library.songsInGenre(name), {}), x, y)
+            onContextMenu: (name, x, y) => root.showMenu([{ text: "Rename genre", action: function() { root.renameGenre(name) } },
+                                                          { separator: true }].concat(root.songMenu(library.songsInGenre(name), {})), x, y)
         }
         SongList {
             width: parent.width - genreCol.width - 28

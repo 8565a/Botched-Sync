@@ -198,6 +198,23 @@ public:
     // The songs in `songs` the Zune doesn't have yet, judged the same way as the
     // Zune's duplicates (so a copy kept there counts, and removed duplicates don't come back).
     Q_INVOKABLE QVariantList notOnZune(const QVariantList &songs, const QVariantList &zuneSongs) const;
+
+    // ---- genre cleanup ----
+    // Genres that are the same thing spelled differently ("Hip-Hop", "Hip Hop", "hiphop"):
+    // [{ name (the most used spelling), songs, variants: [{ name, songs }] }]
+    Q_INVOKABLE QVariantList genreGroups() const;
+    // Every song in one of `from` gets genre `to`, written into the files. Returns "" or an error.
+    Q_INVOKABLE QString renameGenres(const QStringList &from, const QString &to);
+
+    // ---- tag fixer ----
+    // Albums with something missing or messy (no year, no track numbers, numbers stuck on
+    // titles, no album artist, Unknown Artist): [{ artist, album, tracks: [{path, title,
+    // artist, albumArtist, album, trackNo, disc, year, durationMs}] }]
+    Q_INVOKABLE QVariantList messyAlbums() const;
+    // One album the same way (to check it from its right-click menu).
+    Q_INVOKABLE QVariantMap albumForTags(const QString &artist, const QString &album) const;
+    // [{ path, changes: {title, artist, albumArtist, album, trackNo, disc, year} }], written into the files.
+    Q_INVOKABLE QString applyTagFixes(const QVariantList &fixes);
     Q_INVOKABLE int fixNumberedTitles();
     Q_INVOKABLE QVariantMap fileInfo(const QString &path) const;
     // Songs like this one (same artist and genre), shuffled, seed first.

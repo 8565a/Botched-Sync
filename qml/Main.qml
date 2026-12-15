@@ -404,8 +404,14 @@ Window {
         items.push({ text: "Edit", action: function() { root.openEdit(list) } })
         const artTarget = opts.album ? { artist: opts.album.artist, title: opts.album.title }
                         : one ? { artist: one.albumArtist, title: one.album } : null
-        if (artTarget && artTarget.title !== "Unknown Album")
+        if (artTarget && artTarget.title !== "Unknown Album") {
             items.push({ text: "Find album art", action: function() { root.findAlbumArt(artTarget) } })
+            if (opts.album)
+                items.push({ text: "Fix tags from MusicBrainz", action: function() {
+                    const a = library.albumForTags(artTarget.artist, artTarget.title)
+                    root.fixTags(a.tracks ? [a] : [])
+                } })
+        }
         items.push({ text: list.length === 1 ? "Send to Zune" : "Send " + list.length + " songs to Zune",
                      enabled: device.connected, action: function() { root.sendSongsToZune(list) } })
         // "Only what I pick" sync: mark this artist / album / song to stay on the Zune.
@@ -982,6 +988,29 @@ Window {
                    groups: where === "zune" ? library.duplicatesIn(device.songs) : library.findDuplicates(true) })
     }
     // Live recordings in the collection, to review and remove.
+    // ---- tag cleanup ----
+    function cleanUpGenres() { openDialog(genreDialog, { wide: true, groups: library.genreGroups() }) }
+    function renameGenre(name) {
+        openDialog(promptDialog, {
+            title: "rename genre", label: "new name (an existing genre's name merges them)", text: name, confirmText: "rename",
+            onAccept: function(to) {
+                const err = library.renameGenres([name], to)
+                if (err !== "") root.showMessage("some songs weren't changed", err)
+            }
+        })
+    }
+    // albums: library.messyAlbums(), or one album from its right-click menu
+    function fixTags(albums) {
+        if (artFinder.busy) { showMessage("busy looking things up", "Wait for what's being looked up now (" + artFinder.status + "), then try again."); return }
+        if (!albums || albums.length === 0) { showMessage("nothing to fix", "No album is missing a year, track numbers or an album artist."); return }
+        artFinder.fixTags(albums)
+    }
+    Connections {
+        target: artFinder
+        function onTagFixes(albums, checked, notFound, stopped) {
+            root.openDialog(tagFixDialog, { wide: true, albums: albums, checked: checked, notFound: notFound, stopped: stopped })
+        }
+    }
     function findLive() {
         openDialog(liveDialog, { wide: true, songs: library.findLive() })
     }
@@ -1021,6 +1050,8 @@ Window {
     Component { id: artDialog; ArtDialog {} }
     Component { id: duplicatesDialog; DuplicatesDialog {} }
     Component { id: liveDialog; LiveDialog {} }
+    Component { id: genreDialog; GenreDialog {} }
+    Component { id: tagFixDialog; TagFixDialog {} }
 
     Connections {
         target: jellyfin

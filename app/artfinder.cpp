@@ -23,6 +23,7 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace {
@@ -420,6 +421,235 @@ void ArtFinder::findMissing()
 void ArtFinder::cancel()
 {
     m_cancelled = true;
+}
+
+// ---- tag fixer ----
+
+namespace {
+// Same text apart from case and punctuation.
+QString loose(const QString &s)
+{
+    QString out;
+    for (const QChar c : s.normalized(QString::NormalizationForm_KD).toLower())
+        if (c.isLetterOrNumber())
+            out += c;
+    return out;
+}
+bool numbered(const QString &title)   // "08 - Song", "08. Song", "08 Song"
+{
+    static const QRegularExpression re(QStringLiteral("^\\d{1,3}(\\s*[-–.]\\s*|\\s+)\\S"));
+    return re.match(title).hasMatch();
+}
+QString withoutNumber(const QString &title)
+{
+    static const QRegularExpression re(QStringLiteral("^(?:\\d{1,3}(?:\\s*[-–.]\\s*|\\s+))+"));
+    QString t = title;
+    t.remove(re);
+    return t.trimmed();
+}
+QString credit(const QJsonArray &a)
+{
+    QString s;
+    for (const QJsonValue &c : a)
+        s += c.toObject().value(QStringLiteral("name")).toString() + c.toObject().value(QStringLiteral("joinphrase")).toString();
+    return s;
+}
+}
+
+void ArtFinder::fixTags(const QVariantList &albums)
+{
+    if (m_fixActive || m_bulkActive)
+        return;
+    m_fixAlbums = albums;
+    m_fixResults.clear();
+    m_fixIndex = m_fixMissed = 0;
+    m_cancelled = false;
+    if (albums.isEmpty()) {
+        emit tagFixes({}, 0, 0, false);
+        return;
+    }
+    m_fixActive = true;
+    fixNext();
+}
+
+void ArtFinder::fixNext()
+{
+    if (m_cancelled || m_fixIndex >= m_fixAlbums.size()) {
+        const bool stopped = m_cancelled && m_fixIndex < m_fixAlbums.size();
+        m_fixActive = false;
+        setStatus(QString());
+        emit tagFixes(m_fixResults, m_fixIndex, m_fixMissed, stopped);
+        return;
+    }
+    const QVariantMap a = m_fixAlbums.at(m_fixIndex++).toMap();
+    const QString artist = a.value(QStringLiteral("artist")).toString();
+    const QString album = a.value(QStringLiteral("album")).toString();
+    const int count = a.value(QStringLiteral("tracks")).toList().size();
+    setStatus(QStringLiteral("checking tags on MusicBrainz: %1 of %2").arg(m_fixIndex).arg(m_fixAlbums.size()));
+
+    mbSearch(artist, album, [this, a, album, artist, count](const QVariantList &list, const QString &) {
+        // The album with the same name (and artist), preferring one with enough tracks.
+        QVariantMap pick;
+        int pickScore = -1;
+        for (const QVariant &v : list) {
+            const QVariantMap r = v.toMap();
+            if (norm(r.value(QStringLiteral("title")).toString()) != norm(album))
+                continue;
+            const bool artistOk = unknownArtist(artist) || norm(r.value(QStringLiteral("artist")).toString()) == norm(artist);
+            if (!artistOk)
+                continue;
+            const int tracks = r.value(QStringLiteral("tracks")).toInt();
+            const int score = (loose(r.value(QStringLiteral("title")).toString()) == loose(album) ? 2 : 0)
+                            + (tracks >= count ? 2 : 0) + (tracks == count ? 1 : 0);
+            if (score > pickScore) {
+                pick = r;
+                pickScore = score;
+            }
+        }
+        if (pick.isEmpty()) {
+            ++m_fixMissed;
+            fixNext();
+            return;
+        }
+        fixFromRelease(a, pick.value(QStringLiteral("releaseIds")).toStringList(), 0);
+    });
+}
+
+void ArtFinder::fixFromRelease(const QVariantMap &album, const QStringList &releaseIds, int index)
+{
+    if (m_cancelled || index >= releaseIds.size() || index >= 4) {
+        if (!m_cancelled)
+            ++m_fixMissed;
+        fixNext();
+        return;
+    }
+    QUrl url(QStringLiteral("https://musicbrainz.org/ws/2/release/%1").arg(releaseIds.at(index)));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("inc"), QStringLiteral("recordings+artist-credits+release-groups"));
+    q.addQueryItem(QStringLiteral("fmt"), QStringLiteral("json"));
+    url.setQuery(q);
+    mbGet(url, [this, album, releaseIds, index](const QByteArray &data, const QString &error) {
+        const QJsonObject rel = QJsonDocument::fromJson(data).object();
+        const QVariantList local = album.value(QStringLiteral("tracks")).toList();
+        struct MbTrack { QString title, artist; int no = 0, disc = 0, ms = 0; bool used = false; };
+        QList<MbTrack> mb;
+        const QJsonArray media = rel.value(QStringLiteral("media")).toArray();
+        for (int d = 0; d < media.size(); ++d) {
+            const QJsonObject m = media.at(d).toObject();
+            const int discNo = m.value(QStringLiteral("position")).toInt(d + 1);
+            for (const QJsonValue &tv : m.value(QStringLiteral("tracks")).toArray()) {
+                const QJsonObject t = tv.toObject();
+                const QJsonObject rec = t.value(QStringLiteral("recording")).toObject();
+                MbTrack x;
+                x.title = t.value(QStringLiteral("title")).toString(rec.value(QStringLiteral("title")).toString());
+                x.artist = credit(t.value(QStringLiteral("artist-credit")).toArray());
+                if (x.artist.isEmpty())
+                    x.artist = credit(rec.value(QStringLiteral("artist-credit")).toArray());
+                x.no = t.value(QStringLiteral("position")).toInt();
+                x.disc = discNo;
+                x.ms = t.value(QStringLiteral("length")).toInt(rec.value(QStringLiteral("length")).toInt());
+                mb.append(x);
+            }
+        }
+        if (!error.isEmpty() || mb.size() < local.size()) {
+            fixFromRelease(album, releaseIds, index + 1);   // this edition has fewer songs: try another
+            return;
+        }
+        const bool multiDisc = media.size() > 1;
+        const QString relArtist = credit(rel.value(QStringLiteral("artist-credit")).toArray());
+        const QString relTitle = rel.value(QStringLiteral("title")).toString();
+        QString date = rel.value(QStringLiteral("release-group")).toObject().value(QStringLiteral("first-release-date")).toString();
+        if (date.isEmpty())
+            date = rel.value(QStringLiteral("date")).toString();
+        const int year = date.left(4).toInt();
+
+        QVariantList fixes;
+        for (const QVariant &lv : local) {
+            const QVariantMap t = lv.toMap();
+            const QString title = t.value(QStringLiteral("title")).toString();
+            const QString clean = numbered(title) ? withoutNumber(title) : title;
+            const int ms = t.value(QStringLiteral("durationMs")).toInt();
+            const int no = t.value(QStringLiteral("trackNo")).toInt();
+            // the matching song: same title (any case/punctuation), else one starting the same, with the length close
+            int best = -1;
+            double bestScore = 0;
+            for (int i = 0; i < mb.size(); ++i) {
+                if (mb[i].used)
+                    continue;
+                const QString a = loose(clean), b = loose(mb[i].title);
+                double s = a == b ? 3 : (!a.isEmpty() && !b.isEmpty() && (a.startsWith(b) || b.startsWith(a))) ? 1.5 : 0;
+                if (s == 0)
+                    continue;
+                if (ms > 0 && mb[i].ms > 0)
+                    s += std::abs(ms - mb[i].ms) <= 4000 ? 1 : -1;
+                if (no > 0 && no == mb[i].no)
+                    s += 0.5;
+                if (s > bestScore) {
+                    best = i;
+                    bestScore = s;
+                }
+            }
+            if (best < 0 || bestScore < 2)
+                continue;   // not sure which song it is: leave it alone
+            MbTrack &m = mb[best];
+            m.used = true;
+
+            QVariantMap changes;
+            QStringList what;
+            if (m.title != title && (loose(m.title) == loose(clean) || numbered(title))) {
+                changes.insert(QStringLiteral("title"), m.title);
+                what << QStringLiteral("title "%1"").arg(m.title);
+            }
+            if (m.no > 0 && m.no != no) {
+                changes.insert(QStringLiteral("trackNo"), QString::number(m.no));
+                what << QStringLiteral("track %1").arg(m.no);
+            }
+            if (multiDisc && m.disc != t.value(QStringLiteral("disc")).toInt()) {
+                changes.insert(QStringLiteral("disc"), QString::number(m.disc));
+                what << QStringLiteral("disc %1").arg(m.disc);
+            }
+            if (year > 0 && t.value(QStringLiteral("year")).toInt() <= 0) {
+                changes.insert(QStringLiteral("year"), QString::number(year));
+                what << QStringLiteral("year %1").arg(year);
+            }
+            const QString artist = t.value(QStringLiteral("artist")).toString();
+            if (!m.artist.isEmpty() && m.artist != artist
+                && (unknownArtist(artist) || loose(m.artist) == loose(artist))) {
+                changes.insert(QStringLiteral("artist"), m.artist);
+                what << QStringLiteral("artist "%1"").arg(m.artist);
+            }
+            const QString albumArtist = t.value(QStringLiteral("albumArtist")).toString();
+            if (!relArtist.isEmpty() && albumArtist != relArtist
+                && (albumArtist.trimmed().isEmpty() || loose(albumArtist) == loose(relArtist))) {
+                changes.insert(QStringLiteral("albumArtist"), relArtist);
+                what << QStringLiteral("album artist "%1"").arg(relArtist);
+            }
+            const QString albumName = t.value(QStringLiteral("album")).toString();
+            if (!relTitle.isEmpty() && albumName != relTitle && loose(albumName) == loose(relTitle)) {
+                changes.insert(QStringLiteral("album"), relTitle);
+                what << QStringLiteral("album "%1"").arg(relTitle);
+            }
+            if (changes.isEmpty())
+                continue;
+            QVariantMap f;
+            f.insert(QStringLiteral("path"), t.value(QStringLiteral("path")));
+            f.insert(QStringLiteral("title"), title);
+            f.insert(QStringLiteral("changes"), changes);
+            f.insert(QStringLiteral("what"), what.join(QStringLiteral(", ")));
+            fixes.append(f);
+        }
+        if (!fixes.isEmpty()) {
+            QVariantMap r;
+            r.insert(QStringLiteral("artist"), album.value(QStringLiteral("artist")));
+            r.insert(QStringLiteral("album"), album.value(QStringLiteral("album")));
+            r.insert(QStringLiteral("mbArtist"), relArtist);
+            r.insert(QStringLiteral("mbAlbum"), relTitle);
+            r.insert(QStringLiteral("mbYear"), year);
+            r.insert(QStringLiteral("fixes"), fixes);
+            m_fixResults.append(r);
+        }
+        fixNext();
+    });
 }
 
 void ArtFinder::bulkNext()

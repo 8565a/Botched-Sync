@@ -367,6 +367,51 @@ Item {
                     font.pixelSize: 13
                 }
 
+                ColumnHeader { text: "TAG CLEANUP" }
+                LinkText {
+                    readonly property int count: library.revision >= 0 && !library.scanning ? library.genreGroups().length : 0
+                    text: count > 0 ? "clean up " + count + (count === 1 ? " genre" : " genres") + " spelled more than one way"
+                                    : "genres are tidy"
+                    color: count > 0 ? theme.accent : theme.dim
+                    font.pixelSize: 16
+                    enabled: !library.scanning
+                    onClicked: root.cleanUpGenres()
+                }
+                Row {
+                    spacing: 24
+                    LinkText {
+                        readonly property int count: library.revision >= 0 && !library.scanning ? library.messyAlbums().length : 0
+                        visible: !artFinder.busy
+                        text: count > 0 ? "fix tags on " + count + (count === 1 ? " album" : " albums") + " from MusicBrainz"
+                                        : "no album is missing tags"
+                        color: count > 0 ? theme.accent : theme.dim
+                        font.pixelSize: 16
+                        enabled: !library.scanning && count > 0
+                        onClicked: root.fixTags(library.messyAlbums())
+                    }
+                    Text {
+                        visible: artFinder.busy && artFinder.status !== ""
+                        text: artFinder.status
+                        color: theme.dim
+                        font.pixelSize: 14
+                    }
+                    LinkText {
+                        visible: artFinder.busy
+                        text: "stop"
+                        onClicked: artFinder.cancel()
+                    }
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Genres: \"Hip-Hop\", \"Hip Hop\" and \"hiphop\" become one (you pick the spelling). "
+                          + "Tags: albums missing a year, track numbers or an album artist, or with numbers stuck on titles, "
+                          + "are looked up on MusicBrainz (about two seconds an album). You see every change before it's made, "
+                          + "and they're written into the song files. To check any album, right-click it and pick Fix tags from MusicBrainz."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                Item { width: 1; height: 4 }
                 ColumnHeader { text: "SMART DJ" }
                 Text {
                     width: parent.width
