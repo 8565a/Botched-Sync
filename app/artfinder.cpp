@@ -598,7 +598,7 @@ void ArtFinder::fixFromRelease(const QVariantMap &album, const QStringList &rele
             QStringList what;
             if (m.title != title && (loose(m.title) == loose(clean) || numbered(title))) {
                 changes.insert(QStringLiteral("title"), m.title);
-                what << QStringLiteral("title "%1"").arg(m.title);
+                what << QStringLiteral("title \"%1\"").arg(m.title);
             }
             if (m.no > 0 && m.no != no) {
                 changes.insert(QStringLiteral("trackNo"), QString::number(m.no));
@@ -616,18 +616,18 @@ void ArtFinder::fixFromRelease(const QVariantMap &album, const QStringList &rele
             if (!m.artist.isEmpty() && m.artist != artist
                 && (unknownArtist(artist) || loose(m.artist) == loose(artist))) {
                 changes.insert(QStringLiteral("artist"), m.artist);
-                what << QStringLiteral("artist "%1"").arg(m.artist);
+                what << QStringLiteral("artist \"%1\"").arg(m.artist);
             }
             const QString albumArtist = t.value(QStringLiteral("albumArtist")).toString();
             if (!relArtist.isEmpty() && albumArtist != relArtist
                 && (albumArtist.trimmed().isEmpty() || loose(albumArtist) == loose(relArtist))) {
                 changes.insert(QStringLiteral("albumArtist"), relArtist);
-                what << QStringLiteral("album artist "%1"").arg(relArtist);
+                what << QStringLiteral("album artist \"%1\"").arg(relArtist);
             }
             const QString albumName = t.value(QStringLiteral("album")).toString();
             if (!relTitle.isEmpty() && albumName != relTitle && loose(albumName) == loose(relTitle)) {
                 changes.insert(QStringLiteral("album"), relTitle);
-                what << QStringLiteral("album "%1"").arg(relTitle);
+                what << QStringLiteral("album \"%1\"").arg(relTitle);
             }
             if (changes.isEmpty())
                 continue;
