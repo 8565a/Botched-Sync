@@ -12,10 +12,12 @@ set(CMAKE_AUTOMOC ON)
 # own Makefile; on Windows (MSYS2 UCRT64) it's built here from its sources,
 # with small stand-ins for the few POSIX bits Windows lacks (windows/compat).
 set(LIBZUNE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libzune" CACHE PATH "libzune folder")
-if(NOT WIN32 AND NOT EXISTS "${LIBZUNE_DIR}/libzune.a")
+# On a Mac it's built here too, with the same USB code as Linux (libusb): libzune's
+# own Mac build needs a separate signed driver that isn't part of it.
+if(NOT WIN32 AND NOT APPLE AND NOT EXISTS "${LIBZUNE_DIR}/libzune.a")
     message(FATAL_ERROR "libzune.a not found in ${LIBZUNE_DIR}. Run setup.sh, or pass -DLIBZUNE_DIR=...")
 endif()
-if(WIN32 AND NOT EXISTS "${LIBZUNE_DIR}/src/device.c")
+if((WIN32 OR APPLE) AND NOT EXISTS "${LIBZUNE_DIR}/src/device.c")
     message(FATAL_ERROR "libzune's sources not found in ${LIBZUNE_DIR}. Clone https://github.com/badgeromen/libzune there.")
 endif()
 
@@ -63,6 +65,21 @@ if(WIN32)
                            -Wno-unused-parameter -Wno-format)
     find_library(SYSTRE_LIB NAMES systre REQUIRED)   # POSIX regex for Windows (MSYS2 libsystre)
     target_link_libraries(libzune PUBLIC PkgConfig::ZUNEDEPS ${SYSTRE_LIB} Threads::Threads)
+elseif(APPLE)
+    set(LIBZUNE_SOURCES device devinfo hd_artwork track video photo upload album playlist podcast
+        audiobook spoken_inventory thumbnail zmdb zmdb_io podcast_state transcode util usb_recovery
+        finalize vault search wiretap ptp mtp mtpz usb_libusb)
+    list(TRANSFORM LIBZUNE_SOURCES PREPEND "${LIBZUNE_DIR}/src/")
+    list(TRANSFORM LIBZUNE_SOURCES APPEND ".c")
+    add_library(libzune STATIC ${LIBZUNE_SOURCES})
+    set_target_properties(libzune PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
+    target_include_directories(libzune PRIVATE "${LIBZUNE_DIR}/src" PUBLIC "${LIBZUNE_DIR}/include")
+    if(EXISTS "${LIBZUNE_DIR}/vendor/ffmpeg-include")
+        target_include_directories(libzune PRIVATE "${LIBZUNE_DIR}/vendor/ffmpeg-include")
+    endif()
+    target_compile_definitions(libzune PRIVATE USE_LIBAV)
+    target_compile_options(libzune PRIVATE -Wno-unused-parameter -Wno-deprecated-declarations)
+    target_link_libraries(libzune PUBLIC PkgConfig::ZUNEDEPS Threads::Threads)
 else()
     add_library(libzune STATIC IMPORTED)
     set_target_properties(libzune PROPERTIES
@@ -164,6 +181,21 @@ if(WIN32)
     # UTF-8 file names and version info.
     target_sources(zunesync PRIVATE windows/botched-sync.rc)
     set_target_properties(zunesync PROPERTIES WIN32_EXECUTABLE ON OUTPUT_NAME BotchedSync)
+endif()
+if(APPLE)
+    # A Mac app: BotchedSync.app (packaging/make-mac.sh names it "Botched Sync.app").
+    set_target_properties(zunesync PROPERTIES
+        MACOSX_BUNDLE ON
+        OUTPUT_NAME BotchedSync
+        MACOSX_BUNDLE_BUNDLE_NAME "Botched Sync"
+        MACOSX_BUNDLE_GUI_IDENTIFIER app.botchedsync
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE botched-sync.icns)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/botched-sync.icns")   # made by packaging/make-mac.sh
+        target_sources(zunesync PRIVATE assets/botched-sync.icns)
+        set_source_files_properties(assets/botched-sync.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    endif()
 endif()
 
 # ---- step one's connection test ----

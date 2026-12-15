@@ -1008,9 +1008,10 @@ Item {
                     font.pixelSize: 13
                 }
                 Item { width: 1; height: 4 }
-                ColumnHeader { text: "APP LAUNCHER" }
+                ColumnHeader { text: "APP LAUNCHER"; visible: Qt.platform.os === "linux" }
                 Column {
                     id: launcher
+                    visible: Qt.platform.os === "linux"   // Mac: drag it into Applications; Windows: the installer
                     property string launchState: library.launcherState()
                     property string problem: ""
                     width: parent.width

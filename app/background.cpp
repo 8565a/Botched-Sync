@@ -125,6 +125,26 @@ void Background::writeAutostart(bool on)
         "Icon=botched-sync\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n").arg(programPath()).toUtf8());
+#elif defined(Q_OS_MACOS)
+    // a LaunchAgent: macOS starts it when you log in
+    const QString path = QDir::homePath() + QStringLiteral("/Library/LaunchAgents/app.botchedsync.plist");
+    if (!on) {
+        QFile::remove(path);
+        return;
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return;
+    QString exe = QCoreApplication::applicationFilePath().toHtmlEscaped();
+    f.write(QStringLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\"><dict>\n"
+        "  <key>Label</key><string>app.botchedsync</string>\n"
+        "  <key>ProgramArguments</key><array><string>%1</string><string>--background</string></array>\n"
+        "  <key>RunAtLoad</key><true/>\n"
+        "</dict></plist>\n").arg(exe).toUtf8());
 #elif defined(Q_OS_WIN)
     QSettings run(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
                   QSettings::NativeFormat);

@@ -1,7 +1,10 @@
 #include "updater.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QStandardPaths>
+#include <QSysInfo>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -29,6 +32,26 @@ QString appImage()
 {
     return qEnvironmentVariable("APPIMAGE");
 }
+// Mac: the Botched Sync.app this copy runs from ("" if it isn't running from one).
+QString macBundle()
+{
+#ifdef Q_OS_MACOS
+    QDir d(QCoreApplication::applicationDirPath());   // …/Botched Sync.app/Contents/MacOS
+    if (d.cdUp() && d.cdUp() && d.absolutePath().endsWith(QLatin1String(".app")))
+        return d.absolutePath();
+#endif
+    return QString();
+}
+// The download that fits this copy: the AppImage on Linux, the Mac zip for this chip.
+bool fitsThisCopy(const QString &assetName)
+{
+#ifdef Q_OS_MACOS
+    const QString arch = QSysInfo::currentCpuArchitecture() == QLatin1String("arm64") ? QStringLiteral("arm64") : QStringLiteral("x86_64");
+    return assetName.endsWith(QStringLiteral("-macOS-%1.zip").arg(arch));
+#else
+    return assetName.endsWith(QLatin1String("-x86_64.AppImage"));
+#endif
+}
 // When this copy was made: the newest AppImage we installed, or the build time.
 QDateTime installedTime()
 {
@@ -54,7 +77,12 @@ Updater::Updater(QObject *parent) : QObject(parent)
 
 bool Updater::available() const
 {
+#ifdef Q_OS_MACOS
+    const QString b = macBundle();
+    return !b.isEmpty() && QFileInfo(QFileInfo(b).absolutePath()).isWritable();
+#else
     return !appImage().isEmpty() && QFileInfo(appImage()).isFile();
+#endif
 }
 
 QString Updater::build() const
@@ -115,8 +143,8 @@ void Updater::check()
             for (const QJsonValue &av : r.value(QStringLiteral("assets")).toArray()) {
                 const QJsonObject a = av.toObject();
                 const QString n = a.value(QStringLiteral("name")).toString();
-                if (!n.endsWith(QLatin1String("-x86_64.AppImage")))
-                    continue;
+                if (!fitsThisCopy(n))
+                    continue;   // the Mac build only looks at Mac builds, the AppImage at AppImages
                 const QDateTime when = QDateTime::fromString(a.value(QStringLiteral("updated_at")).toString(), Qt::ISODate);
                 if (!newest.isValid() || when > newest) {
                     newest = when;
@@ -127,7 +155,7 @@ void Updater::check()
             }
         }
         if (url.isEmpty()) {
-            set(QStringLiteral("up to date"), QStringLiteral("there's no AppImage on the Releases page yet"));
+            set(QStringLiteral("up to date"), QStringLiteral("there's no build for this computer on the Releases page yet"));
             return;
         }
         // Builds are labelled with the commit they're from: a different one is newer
@@ -153,8 +181,13 @@ void Updater::check()
 
 void Updater::download(const QString &url, const QString &name, const QDateTime &when)
 {
+#ifdef Q_OS_MACOS
+    const QString target = macBundle();
+    const QString part = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/botched-sync-update.zip");
+#else
     const QString target = appImage();
     const QString part = target + QStringLiteral(".update");
+#endif
     auto *file = new QFile(part, this);
     if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         set(QStringLiteral("problem"), QStringLiteral("couldn't save the update next to %1").arg(target));
@@ -185,6 +218,33 @@ void Updater::download(const QString &url, const QString &name, const QDateTime 
             set(QStringLiteral("problem"), QStringLiteral("the update didn't download (%1)").arg(reply->errorString()));
             return;
         }
+#ifdef Q_OS_MACOS
+        // Unpack the new Botched Sync.app and swap it in for this one. macOS lets a running
+        // app's bundle be replaced: this copy keeps running, the new one starts next time.
+        const QString unpack = QFileInfo(target).absolutePath() + QStringLiteral("/.botched-sync-update");
+        QDir(unpack).removeRecursively();
+        QDir().mkpath(unpack);
+        const int unzipped = QProcess::execute(QStringLiteral("/usr/bin/ditto"), {QStringLiteral("-x"), QStringLiteral("-k"), part, unpack});
+        QFile::remove(part);
+        QString fresh;
+        for (const QString &e : QDir(unpack).entryList({QStringLiteral("*.app")}, QDir::Dirs))
+            fresh = unpack + QLatin1Char('/') + e;
+        const QString old = target + QStringLiteral(".old");
+        QDir(old).removeRecursively();
+        if (unzipped != 0 || fresh.isEmpty() || !QDir().rename(target, old)) {
+            QDir(unpack).removeRecursively();
+            set(QStringLiteral("problem"), QStringLiteral("couldn't unpack the update"));
+            return;
+        }
+        if (!QDir().rename(fresh, target)) {
+            QDir().rename(old, target);   // put this one back
+            QDir(unpack).removeRecursively();
+            set(QStringLiteral("problem"), QStringLiteral("couldn't replace %1").arg(target));
+            return;
+        }
+        QDir(old).removeRecursively();
+        QDir(unpack).removeRecursively();
+#else
         QFile::setPermissions(part, QFile::permissions(target) | QFileDevice::ExeOwner | QFileDevice::ExeUser
                                         | QFileDevice::ExeGroup | QFileDevice::ExeOther);
         // Linux lets a running program's file be replaced: this copy keeps running,
@@ -194,6 +254,7 @@ void Updater::download(const QString &url, const QString &name, const QDateTime 
             set(QStringLiteral("problem"), QStringLiteral("couldn't replace %1").arg(target));
             return;
         }
+#endif
         QSettings().setValue(QStringLiteral("update/installed"), when);
         if (!m_newCommit.isEmpty())
             QSettings().setValue(QStringLiteral("update/commit"), m_newCommit);
@@ -206,6 +267,12 @@ void Updater::restart()
 {
     if (m_state != QLatin1String("ready"))
         return;
-    QProcess::startDetached(appImage(), {});
+    // Start the new one a moment after this one has quit: while this one runs, a new
+    // copy would just hand over to it (one copy at a time) and close.
+#ifdef Q_OS_MACOS
+    QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("sleep 3; exec /usr/bin/open -n \"$0\""), macBundle()});
+#else
+    QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("sleep 3; exec \"$0\""), appImage()});
+#endif
     QCoreApplication::quit();
 }

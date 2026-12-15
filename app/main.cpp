@@ -19,6 +19,7 @@
 #include "mpvvideo.h"
 
 #include <QQuickWindow>
+#include <QSurfaceFormat>
 #include <QSGRendererInterface>
 #include <QtQml/qqml.h>
 
@@ -133,6 +134,15 @@ int main(int argc, char *argv[])
 {
     // Video is drawn by mpv with OpenGL, so Qt Quick must use OpenGL too.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+#ifdef Q_OS_MACOS
+    // macOS gives an old OpenGL 2.1 unless asked for the newer "core" kind (mpv and Qt Quick want 3.2+).
+    {
+        QSurfaceFormat f;
+        f.setVersion(3, 2);
+        f.setProfile(QSurfaceFormat::CoreProfile);
+        QSurfaceFormat::setDefaultFormat(f);
+    }
+#endif
     // From the AppImage: draw through X11 (XWayland on Wayland desktops) first. Qt's
     // own Wayland OpenGL support depends on plugins and drivers that don't always line
     // up with the system's, and without OpenGL the app can't start at all.
