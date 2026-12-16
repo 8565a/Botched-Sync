@@ -151,10 +151,15 @@ fun PodcastsPivot(open: (Screen) -> Unit) {
         item {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Text(status, color = Z.dim, fontSize = 13.sp)
-                Link("add a podcast", accent = true) { open(Screen.PodSearch) }
+                val busy by Pods.refreshingNow.collectAsState()
+                Row {
+                    Link("add a podcast", accent = true) { open(Screen.PodSearch) }
+                    Spacer(Modifier.width(24.dp))
+                    Link(if (busy) "checking for new episodes..." else "check for new episodes") { if (!busy) Pods.refreshAll(force = true) }
+                }
             }
         }
-        if (shows.isEmpty()) item { Empty("No podcasts yet. Shows you follow in Botched Sync on your computer show up here.") }
+        if (shows.isEmpty()) item { Empty("No podcasts yet. Shows you follow in Botched Sync on your computer show up here, and so do ones you add here.") }
         items(shows, key = { it.feed }) { s ->
             Row(
                 Modifier.fillMaxWidth().clickable { open(Screen.PodShowPage(s.feed)) }.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -209,6 +214,7 @@ fun PodShowScreen(feed: String, open: (Screen) -> Unit, close: () -> Unit) {
                 Text("Tap to open. Press and hold to mark played or unplayed.", color = Z.faint, fontSize = 12.sp)
             }
         }
+        if (show.episodes.isEmpty()) item { Empty("Reading this show's feed...") }
         items(show.episodes, key = { it.guid }) { ep ->
             val p = progress[ep.guid]
             Row(
@@ -401,7 +407,7 @@ fun PodSearchScreen(open: (Screen) -> Unit) {
                         if (found.isEmpty()) Toast.makeText(ctx, "Nothing found.", Toast.LENGTH_SHORT).show()
                     }
                 }
-                Text("Following a show here adds it to Botched Sync on your computer too.", color = Z.faint, fontSize = 12.sp)
+                Text("Following a show here adds it to Botched Sync on your computer too (now, or when it's next on).", color = Z.faint, fontSize = 12.sp)
             }
         }
         items(found, key = { it.feed }) { f ->

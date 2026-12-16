@@ -1,11 +1,12 @@
-// Botched Sync for Android — podcasts, kept in step with your computer.
+// Botched Sync for Android — podcasts, with playback kept in step with your computer.
 //
-// The list of shows and episodes comes from Botched Sync on your computer (the one the
-// phone was paired with), over the same relay (see app/phonepodcasts.h for the messages).
-// Episodes stream from the podcast's own address, or play from a download on the phone.
-// Marking an episode played (by finishing it, or by hand) marks it played on the computer
-// too, and both delete their downloads of it. Episodes played on the computer or the
-// Zune lose their phone download the next time the list comes in.
+// The phone reads each podcast's RSS feed itself (Rss.kt): episodes, notes, chapters,
+// transcripts, people, funding. Which shows you follow, which episodes are played and
+// where you stopped in each come from Botched Sync on your computer (the one the phone
+// was paired with), over the relay (see app/phonepodcasts.h), and go back to it:
+// finish or mark an episode played here and it's played there too (and both delete
+// their downloads); stop halfway and the computer carries on from the same spot, and
+// the other way round. Changes made while the computer is off are sent when it's back.
 //
 // Podcasting 2.0: chapters, transcripts (JSON, SRT, WebVTT, HTML, text), hosts and
 // guests, funding links, season and episode numbers, and value for value: boosts and
@@ -90,10 +91,17 @@ object Pods {
     val boostResult = MutableStateFlow("")
     val streamSats = MutableStateFlow(true)
 
-    private val raw = LinkedHashMap<String, JSONObject>()   // feed -> pod-show message, as kept on disk
+    private val subs = LinkedHashMap<String, Pair<String, String>>()   // feed -> (title, image), from the computer
+    private val feeds = HashMap<String, PodShow>()                         // feed -> what its RSS says
+    private val played = HashMap<String, MutableSet<String>>()             // feed -> played guids
+    private val posAt = HashMap<String, Long>()                            // guid -> when its spot was set
+    private val pendingPlayed = LinkedHashMap<String, Pair<String, Boolean>>()   // guid -> (feed, played), not yet sent
+    private val pendingPos = HashSet<String>()                             // guids whose spot isn't sent yet
+    private val refreshing = Executors.newFixedThreadPool(3)
     private var listenedMs = 0L
     private var listenedGuid = ""
     private var lastTick = 0L
+    private var lastPosSent = 0L
 
     fun init(context: Context) {
         ctx = context.applicationContext
@@ -101,21 +109,37 @@ object Pods {
         dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_PODCASTS) ?: File(ctx.filesDir, "podcasts"), "episodes").apply { mkdirs() }
         dir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
         streamSats.value = prefs.getBoolean("streamSats", true)
-        positions.value = prefs.all.filterKeys { it.startsWith("pos:") }
-            .mapNotNull { (k, v) -> (v as? Long)?.let { k.removePrefix("pos:") to it } }.toMap()
         downloaded.value = dir.list()?.map { it.substringBefore('.') }?.toSet() ?: emptySet()
         try {
-            val f = File(ctx.filesDir, "podcasts.json")
+            val f = File(ctx.filesDir, "podcast-state.json")
             if (f.exists()) {
-                val a = JSONArray(f.readText())
-                for (i in 0 until a.length()) a.optJSONObject(i)?.let { raw[it.optString("feed")] = it }
+                val o = JSONObject(f.readText())
+                o.optJSONArray("subs")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { subs[it.optString("feed")] = it.optString("title") to it.optString("image") } }
+                o.optJSONObject("played")?.let { pl -> pl.keys().forEach { k -> played[k] = jsonStrings(pl.optJSONArray(k)).toMutableSet() } }
+                val pos = HashMap<String, Long>()
+                o.optJSONObject("positions")?.let { po -> po.keys().forEach { k -> po.optJSONArray(k)?.let { pos[k] = it.optLong(0); posAt[k] = it.optLong(1) } } }
+                positions.value = pos.filterValues { it > 0 }
+                o.optJSONArray("pendingPlayed")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { pendingPlayed[it.optString("guid")] = it.optString("feed") to it.optBoolean("played") } }
+                jsonStrings(o.optJSONArray("pendingPos")).forEach { pendingPos.add(it) }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "saved podcast list unreadable", e)
+            Log.w(TAG, "saved podcast state unreadable", e)
+        }
+        // last copy of each feed, so the tab fills at once (and works offline)
+        io.execute {
+            for (feed in subs.keys.toList()) {
+                val f = feedFile(feed)
+                if (f.exists()) try { val show = Rss.parse(feed, f.readText()); main.post { feeds[feed] = show; publish() } } catch (_: Exception) {}
+            }
+            main.post { refreshAll(force = false) }
         }
         publish()
         updateStatus()
     }
+
+    private fun jsonStrings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }
+
+    private fun feedFile(feed: String) = File(File(ctx.filesDir, "feeds").apply { mkdirs() }, sha1Hex(feed) + ".xml")
 
     // ---------------- your computer ----------------
 
@@ -129,32 +153,43 @@ object Pods {
 
     fun ownerName(): String = ownerId().let { id -> if (id.isEmpty()) "" else Repo.nameOf(id) }
 
-    private fun send(o: JSONObject) {
+    private fun ownerOnline(): Boolean = ownerId().let { it.isNotEmpty() && Repo.online.value && Repo.peers.value[it]?.online == true }
+
+    private fun send(o: JSONObject): Boolean {
         val owner = ownerId()
-        if (owner.isEmpty()) return
+        if (owner.isEmpty() || !ownerOnline()) return false
         Repo.sendMessage(o.put("owner", owner), owner)
+        return true
     }
 
-    /** Connected to the relay, or someone came online: ask your computer for the list. */
+    /** Someone came online: if it's your computer, catch up. */
     fun peerOnline(id: String) {
-        if (id.isNotEmpty() && id == ownerId()) {
-            send(JSONObject().put("t", "pod-get"))
-        }
+        if (id.isNotEmpty() && id == ownerId()) catchUp()
         updateStatus()
     }
 
     fun connected() {
-        val owner = ownerId()
-        if (owner.isNotEmpty() && Repo.peers.value[owner]?.online == true) send(JSONObject().put("t", "pod-get"))
+        if (ownerOnline()) catchUp()
         updateStatus()
+    }
+
+    /** Send what changed while the computer was away, then ask for its list (it answers after applying them). */
+    private fun catchUp() {
+        for ((guid, fp) in pendingPlayed.toList())
+            send(JSONObject().put("t", "pod-played").put("feed", fp.first).put("guids", JSONArray().put(guid)).put("played", fp.second))
+        pendingPlayed.clear()
+        for (guid in pendingPos.toList()) sendPosition(guid)
+        pendingPos.clear()
+        saveState()
+        send(JSONObject().put("t", "pod-get"))
     }
 
     fun updateStatus() {
         val owner = ownerId()
         status.value = when {
             owner.isEmpty() -> "Pick your computer in settings to see its podcasts."
-            !Repo.online.value -> "Not connected. Showing what was synced last."
-            Repo.peers.value[owner]?.online != true -> "${Repo.nameOf(owner)} is off. Showing what was synced last; downloads still play."
+            !Repo.online.value -> "Not connected. Played episodes and spots sync when you're back."
+            Repo.peers.value[owner]?.online != true -> "${Repo.nameOf(owner)} is off. Played episodes and spots sync when it's back."
             else -> "In sync with ${Repo.nameOf(owner)}."
         }
     }
@@ -162,103 +197,115 @@ object Pods {
     fun onMessage(m: JSONObject) {
         if (m.optString("from") != ownerId()) return
         when (m.optString("t")) {
-            "pod-show" -> {
-                raw[m.optString("feed")] = m
-                save()
+            "pod-subs" -> {
+                val before = subs.keys.toSet()
+                subs.clear()
+                m.optJSONArray("shows")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { subs[it.optString("feed")] = it.optString("title") to it.optString("image") } }
+                played.clear()
+                m.optJSONObject("played")?.let { pl -> pl.keys().forEach { k -> played[k] = jsonStrings(pl.optJSONArray(k)).toMutableSet() } }
+                // local changes the computer hasn't seen yet still count
+                for ((guid, fp) in pendingPlayed) played.getOrPut(fp.first) { mutableSetOf() }.apply { if (fp.second) add(guid) else remove(guid) }
+                m.optJSONObject("positions")?.let { po -> po.keys().forEach { k -> po.optJSONArray(k)?.let { mergePosition(k, it.optLong(0), it.optLong(1)) } } }
+                feeds.keys.retainAll(subs.keys)
+                saveState()
                 publish()
                 dropPlayedDownloads()
-            }
-            "pod-gone" -> {
-                raw.remove(m.optString("feed"))
-                save()
-                publish()
-            }
-            "pod-done" -> {
-                val keep = m.optJSONArray("feeds") ?: JSONArray()
-                val feeds = (0 until keep.length()).map { keep.optString(it) }.toSet()
-                raw.keys.retainAll(feeds)
-                save()
-                publish()
-                dropPlayedDownloads()
+                val added = subs.keys - before
+                if (added.isNotEmpty()) refresh(added.toList())
+                refreshAll(force = false)
                 updateStatus()
             }
+            "pod-pos" -> mergePosition(m.optString("guid"), m.optLong("ms"), m.optLong("at"))
             "pod-boosted" -> boostResult.value =
                 if (m.optBoolean("ok")) "Boost sent. ${m.optString("message")}".trim()
                 else "The boost didn't go through: ${m.optString("message")}"
         }
     }
 
-    private fun save() {
-        val a = JSONArray()
-        raw.values.forEach { a.put(it) }
+    /** A spot from the computer: the newer one wins (not while this phone is playing that episode). */
+    private fun mergePosition(guid: String, ms: Long, at: Long) {
+        if (guid.isEmpty() || at <= (posAt[guid] ?: 0)) return
+        if (Party.player?.currentMediaItem?.mediaId == "pod:$guid" && Party.player?.isPlaying == true) return
+        posAt[guid] = at
+        positions.value = if (ms <= 0) positions.value - guid else positions.value + (guid to ms)
+        pendingPos.remove(guid)
+        saveState()
+    }
+
+    private fun saveState() {
+        val o = JSONObject()
+        o.put("subs", JSONArray().apply { subs.forEach { (f, ti) -> put(JSONObject().put("feed", f).put("title", ti.first).put("image", ti.second)) } })
+        o.put("played", JSONObject().apply { played.forEach { (f, g) -> put(f, JSONArray(g.toList())) } })
+        o.put("positions", JSONObject().apply { posAt.forEach { (g, at) -> put(g, JSONArray().put(positions.value[g] ?: 0L).put(at)) } })
+        o.put("pendingPlayed", JSONArray().apply { pendingPlayed.forEach { (g, fp) -> put(JSONObject().put("guid", g).put("feed", fp.first).put("played", fp.second)) } })
+        o.put("pendingPos", JSONArray(pendingPos.toList()))
+        val text = o.toString()
         io.execute {
-            val tmp = File(ctx.filesDir, "podcasts.json.tmp")
-            tmp.writeText(a.toString())
-            tmp.renameTo(File(ctx.filesDir, "podcasts.json"))
+            val tmp = File(ctx.filesDir, "podcast-state.json.tmp")
+            tmp.writeText(text)
+            tmp.renameTo(File(ctx.filesDir, "podcast-state.json"))
         }
     }
 
     private fun publish() {
-        shows.value = raw.values.map { parseShow(it) }.sortedByDescending { it.newest }
+        shows.value = subs.map { (feed, ti) ->
+            val f = feeds[feed]
+            val pl = played[feed] ?: emptySet<String>()
+            if (f == null) PodShow(feed, ti.first.ifBlank { "Podcast" }, "", ti.second, emptyList(), emptyList())
+            else f.copy(
+                title = f.title.ifBlank { ti.first },
+                image = f.image.ifBlank { ti.second },
+                episodes = f.episodes.map { e -> if (e.guid in pl) e.copy(played = true) else e },
+            )
+        }.sortedByDescending { it.newest }
     }
 
-    private fun parseShow(o: JSONObject): PodShow {
-        val feed = o.optString("feed")
-        val eps = o.optJSONArray("episodes") ?: JSONArray()
-        val fund = o.optJSONArray("funding") ?: JSONArray()
-        return PodShow(
-            feed = feed,
-            title = o.optString("title").ifBlank { "Podcast" },
-            author = o.optString("author"),
-            image = o.optString("image"),
-            funding = (0 until fund.length()).mapNotNull { i ->
-                fund.optJSONObject(i)?.let { Funding(it.optString("url"), it.optString("text").ifBlank { "Support the show" }) }
-            }.filter { it.url.startsWith("http") },
-            episodes = (0 until eps.length()).mapNotNull { i -> eps.optJSONObject(i)?.let { parseEpisode(feed, it, o.optString("image")) } },
-        )
+    // ---------------- reading the feeds ----------------
+
+    val refreshingNow = MutableStateFlow(false)
+
+    /** Every show's feed, if it's been a while (or now, when you ask). */
+    fun refreshAll(force: Boolean) {
+        val last = prefs.getLong("refreshed", 0)
+        if (!force && System.currentTimeMillis() - last < 30 * 60_000L && subs.keys.all { it in feeds }) return
+        prefs.edit().putLong("refreshed", System.currentTimeMillis()).apply()
+        refresh(subs.keys.toList())
     }
 
-    private fun parseEpisode(feed: String, e: JSONObject, showImage: String): PodEpisode {
-        val ps = e.optJSONArray("persons") ?: JSONArray()
-        return PodEpisode(
-            feed = feed,
-            guid = e.optString("guid"),
-            title = e.optString("title"),
-            url = e.optString("url"),
-            date = e.optDouble("date", 0.0).toLong(),
-            ms = e.optDouble("ms", 0.0).toLong(),
-            played = e.optBoolean("played"),
-            image = e.optString("image").ifBlank { showImage },
-            notes = e.optString("notes"),
-            chaptersUrl = e.optString("chaptersUrl"),
-            transcriptUrl = e.optString("transcriptUrl"),
-            transcriptType = e.optString("transcriptType"),
-            season = e.optInt("season"),
-            number = e.optInt("number"),
-            persons = (0 until ps.length()).mapNotNull { i ->
-                ps.optJSONObject(i)?.let { Person(it.optString("name"), it.optString("role").ifBlank { "host" }, it.optString("img"), it.optString("href")) }
-            }.filter { it.name.isNotBlank() },
-            hasValue = (e.optJSONArray("value")?.length() ?: 0) > 0,
-        )
+    private fun refresh(list: List<String>) {
+        if (list.isEmpty()) return
+        refreshingNow.value = true
+        var left = list.size
+        for (feed in list) refreshing.execute {
+            try {
+                val xml = fetch(feed)
+                val show = Rss.parse(feed, xml)
+                feedFile(feed).writeText(xml)
+                main.post { feeds[feed] = show; publish() }
+            } catch (e: Exception) {
+                Log.w(TAG, "couldn't read $feed", e)
+            } finally {
+                main.post { if (--left <= 0) { refreshingNow.value = false; dropPlayedDownloads() } }
+            }
+        }
     }
 
     fun show(feed: String): PodShow? = shows.value.firstOrNull { it.feed == feed }
     fun episode(guid: String): PodEpisode? = shows.value.firstNotNullOfOrNull { s -> s.episodes.firstOrNull { it.guid == guid } }
 
-    // ---------------- played ----------------
+    // ---------------- played and positions ----------------
 
-    /** Played here, or by hand: tell the computer (it marks it played and deletes its copy), and delete ours. */
-    fun setPlayed(ep: PodEpisode, played: Boolean) {
-        send(JSONObject().put("t", "pod-played").put("feed", ep.feed).put("guids", JSONArray().put(ep.guid)).put("played", played))
-        raw[ep.feed]?.optJSONArray("episodes")?.let { a ->
-            for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("guid") == ep.guid) it.put("played", played) }
-        }
-        save()
-        publish()
-        if (played) {
+    /** Played here, or by hand: the computer marks it too (and deletes its copy); ours goes as well. */
+    fun setPlayed(ep: PodEpisode, isPlayed: Boolean) {
+        played.getOrPut(ep.feed) { mutableSetOf() }.apply { if (isPlayed) add(ep.guid) else remove(ep.guid) }
+        if (!send(JSONObject().put("t", "pod-played").put("feed", ep.feed).put("guids", JSONArray().put(ep.guid)).put("played", isPlayed)))
+            pendingPlayed[ep.guid] = ep.feed to isPlayed
+        if (isPlayed) {
             deleteDownload(ep.guid)
             setPosition(ep.guid, 0)
         }
+        saveState()
+        publish()
     }
 
     /** Episodes the computer (or the Zune) says are played don't need their phone download. */
@@ -270,7 +317,24 @@ object Pods {
 
     fun setPosition(guid: String, ms: Long) {
         positions.value = if (ms <= 0) positions.value - guid else positions.value + (guid to ms)
-        prefs.edit().apply { if (ms <= 0) remove("pos:$guid") else putLong("pos:$guid", ms) }.apply()
+        posAt[guid] = System.currentTimeMillis()
+        pendingPos.add(guid)
+    }
+
+    private fun sendPosition(guid: String) {
+        val ep = episode(guid)
+        if (send(JSONObject().put("t", "pod-position").put("feed", ep?.feed ?: "").put("guid", guid)
+                .put("ms", positions.value[guid] ?: 0L).put("at", posAt[guid] ?: System.currentTimeMillis()))) pendingPos.remove(guid)
+    }
+
+    /** Spots go to the computer every 15 s while playing, and when you pause or move on. */
+    private fun flushPositions(now: Boolean) {
+        if (pendingPos.isEmpty()) return
+        val t = System.currentTimeMillis()
+        if (!now && t - lastPosSent < 15_000) return
+        lastPosSent = t
+        for (g in pendingPos.toList()) sendPosition(g)
+        saveState()
     }
 
     fun setStreamSats(on: Boolean) {
@@ -288,15 +352,18 @@ object Pods {
         lastTick = now
         if (mediaId == null || !mediaId.startsWith("pod:")) {
             flushStream()
+            flushPositions(now = true)
             return
         }
         val guid = mediaId.removePrefix("pod:")
         if (guid != listenedGuid) {
             flushStream()
+            flushPositions(now = true)
             listenedGuid = guid
         }
         val ep = episode(guid) ?: return
-        if (positionMs > 5_000) setPosition(guid, positionMs)
+        if (playing && positionMs > 5_000 && kotlin.math.abs(positionMs - (positions.value[guid] ?: 0)) > 1500) setPosition(guid, positionMs)
+        flushPositions(now = !playing)
         if (playing) {
             listenedMs += dt
             if (listenedMs >= 5 * 60_000) flushStream()
@@ -308,6 +375,7 @@ object Pods {
         if (mediaId == null || !mediaId.startsWith("pod:")) return
         episode(mediaId.removePrefix("pod:"))?.let { if (!it.played) setPlayed(it, true) }
         flushStream()
+        flushPositions(now = true)
     }
 
     private fun flushStream() {
@@ -319,21 +387,34 @@ object Pods {
         if (minutes == 0 && ep == null) listenedMs = 0
     }
 
-    // ---------------- subscribing and boosts ----------------
+    // ---------------- following shows, and boosts ----------------
 
+    /** Follow a show: the computer adds it (and tells us); we read its feed straight away. */
     fun subscribe(feed: String) {
         send(JSONObject().put("t", "pod-subscribe").put("feed", feed))
+        if (!subs.containsKey(feed)) {
+            subs[feed] = "" to ""
+            saveState()
+            publish()
+            refresh(listOf(feed))
+        }
     }
 
     fun unsubscribe(feed: String) {
         send(JSONObject().put("t", "pod-unsubscribe").put("feed", feed))
         show(feed)?.episodes?.forEach { deleteDownload(it.guid) }
-        raw.remove(feed)
-        save()
+        subs.remove(feed)
+        feeds.remove(feed)
+        feedFile(feed).delete()
+        saveState()
         publish()
     }
 
     fun boost(ep: PodEpisode, sats: Int, message: String, positionMs: Long) {
+        if (!ownerOnline()) {
+            boostResult.value = "Boosts go through your computer's wallet, and ${ownerName().ifEmpty { "your computer" }} isn't online."
+            return
+        }
         boostResult.value = "Sending $sats sats through ${ownerName().ifEmpty { "your computer" }}'s wallet..."
         send(JSONObject().put("t", "pod-boost").put("feed", ep.feed).put("guid", ep.guid)
             .put("sats", sats).put("message", message).put("posSec", positionMs / 1000.0))

@@ -295,6 +295,26 @@ Window {
         videoView.open(item)
         return true
     }
+    // Podcast episodes start where you stopped (here or on your phone), and the spot is
+    // kept every 10 seconds so the phone can carry on from it (phonepodcasts.cpp).
+    property string podResumeFor: ""
+    property real podLastSave: 0
+    function podcastTick() {
+        const np = nowPlaying
+        if (!np || !np.guid || !np.feedUrl) { podResumeFor = ""; return }
+        if (podResumeFor !== np.guid) {
+            podResumeFor = np.guid
+            podLastSave = Date.now()
+            const spot = podcasts.positionFor(np.guid)
+            if (spot > 5000 && player.position < 3000 && (player.duration <= 0 || spot < player.duration - 30000))
+                player.setPosition(spot)
+            return
+        }
+        if (Date.now() - podLastSave > 10000) {
+            podLastSave = Date.now()
+            podcasts.savePosition(np.feedUrl, np.guid, player.position, player.duration)
+        }
+    }
     // Plays a podcast episode or other media item as video or audio as needed.
     function playMedia(list, index) {
         if (isVideo(list[index].url)) playVideo(list[index])
@@ -1276,7 +1296,7 @@ Window {
     Connections {
         target: player
         function onEndOfMedia() { root.countPlay(); root.next() }
-        function onPositionChanged() { if (!root.playCounted) root.countPlay(); root.bookTick() }
+        function onPositionChanged() { if (!root.playCounted) root.countPlay(); root.bookTick(); root.podcastTick() }
         function onFailed(message) {
             if (root.nowPlaying)
                 root.showMessage("couldn't play \"" + root.nowPlaying.title + "\"", message)

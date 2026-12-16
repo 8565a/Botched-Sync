@@ -998,6 +998,7 @@ QVariantList Podcasts::episodes(const QString &feedUrl) const
 
 void Podcasts::load()
 {
+    loadPositions();
     QFile f(dataFile());
     if (!f.open(QIODevice::ReadOnly))
         return;
@@ -1294,4 +1295,87 @@ void Podcasts::loadExtras(const QString &guid, const QString &chaptersUrl,
     fetch(chaptersUrl, QStringLiteral("chapters"), [](const QByteArray &d) { return parseChapters(d); });
     fetch(transcriptUrl, QStringLiteral("transcript"),
           [transcriptType](const QByteArray &d) { return parseTranscript(d, transcriptType); });
+}
+
+// ---- where you stopped, shared with your phone ----
+
+namespace {
+QString positionsPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/podcast-positions.json");
+}
+}
+
+void Podcasts::loadPositions()
+{
+    QFile f(positionsPath());
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        const QJsonArray a = it.value().toArray();
+        m_positions.insert(it.key(), {a.at(0).toDouble(), qint64(a.at(1).toDouble())});
+    }
+}
+
+void Podcasts::savePositions() const
+{
+    QJsonObject o;
+    for (auto it = m_positions.cbegin(); it != m_positions.cend(); ++it)
+        o.insert(it.key(), QJsonArray{it->first, double(it->second)});
+    QSaveFile f(positionsPath());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+        f.commit();
+    }
+}
+
+double Podcasts::positionFor(const QString &guid) const
+{
+    if (m_positions.isEmpty())
+        const_cast<Podcasts *>(this)->loadPositions();
+    return m_positions.value(guid).first;
+}
+
+void Podcasts::savePosition(const QString &feedUrl, const QString &guid, double positionMs, double durationMs)
+{
+    if (guid.isEmpty())
+        return;
+    if (m_positions.isEmpty())
+        loadPositions();
+    // The first few seconds aren't worth keeping; the last 30 count as finished.
+    double ms = positionMs;
+    if (ms < 5000 || (durationMs > 0 && ms > durationMs - 30000))
+        ms = 0;
+    const auto old = m_positions.value(guid);
+    if (qAbs(old.first - ms) < 2000 && !(ms == 0 && old.first != 0))
+        return;
+    const qint64 at = QDateTime::currentMSecsSinceEpoch();
+    m_positions.insert(guid, {ms, at});
+    savePositions();
+    emit positionSaved(feedUrl, guid, ms, at);
+}
+
+void Podcasts::setPositionFrom(const QString &guid, double positionMs, qint64 at)
+{
+    if (guid.isEmpty())
+        return;
+    if (m_positions.isEmpty())
+        loadPositions();
+    if (m_positions.value(guid).second >= at)
+        return;   // ours is newer
+    m_positions.insert(guid, {positionMs, at});
+    savePositions();
+}
+
+QHash<QString, QStringList> Podcasts::playedGuids(int maxPerFeed) const
+{
+    QHash<QString, QStringList> out;
+    for (const Show &s : m_shows) {
+        QStringList &l = out[s.feedUrl];
+        for (const Episode &e : s.episodes)
+            if (e.played && l.size() < maxPerFeed)
+                l << e.guid;
+    }
+    return out;
 }

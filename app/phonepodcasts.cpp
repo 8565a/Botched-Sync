@@ -7,18 +7,17 @@
 #include "wallet.h"
 
 #include <QCryptographicHash>
-#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QRegularExpression>
 
 namespace {
-constexpr int kEpisodesPerShow = 40;     // newest; older ones stay on the computer
-constexpr int kNotesChars = 4000;        // show notes are cut here (the phone shows them as text)
+constexpr int kPlayedPerShow = 1000;    // played episodes sent per show (newest first)
 
-QString notes(const QString &html)
+QJsonObject message(const char *t)
 {
-    return html.left(kNotesChars * 2);   // the phone strips the tags; much of the length is markup
+    QJsonObject o;
+    o.insert(QStringLiteral("t"), QLatin1String(t));
+    return o;
 }
 }
 
@@ -33,6 +32,15 @@ PhonePodcasts::PhonePodcasts(FriendSync *friends, Podcasts *podcasts, Wallet *wa
     connect(m_podcasts, &Podcasts::changed, this, [this] {
         if (!m_phones.isEmpty())
             m_debounce.start();
+    });
+    connect(m_podcasts, &Podcasts::positionSaved, this, [this](const QString &, const QString &guid, double ms, qint64 at) {
+        QJsonObject o = message("pod-pos");
+        o.insert(QStringLiteral("guid"), guid);
+        o.insert(QStringLiteral("ms"), ms);
+        o.insert(QStringLiteral("at"), double(at));
+        for (const QString &p : std::as_const(m_phones))
+            if (m_friends->isOnline(p))
+                m_friends->sendMessage(o, p);
     });
     connect(m_wallet, &Wallet::boostFinished, this, [this](bool ok, const QString &message) {
         if (m_boostFor.isEmpty())
@@ -58,7 +66,12 @@ void PhonePodcasts::onMessage(const QJsonObject &m)
 
     if (t == QLatin1String("pod-get")) {
         m_phones.insert(from);
-        sendAll(from);
+        const QJsonObject subs = subsMessage();
+        m_sent = QCryptographicHash::hash(QJsonDocument(subs).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1);
+        m_friends->sendMessage(subs, from);
+    } else if (t == QLatin1String("pod-position")) {
+        m_podcasts->setPositionFrom(m.value(QStringLiteral("guid")).toString(), m.value(QStringLiteral("ms")).toDouble(),
+                                    qint64(m.value(QStringLiteral("at")).toDouble()));
     } else if (t == QLatin1String("pod-played")) {
         QStringList guids;
         for (const QJsonValue &v : m.value(QStringLiteral("guids")).toArray())
@@ -111,66 +124,30 @@ QVariantMap PhonePodcasts::episode(const QString &feed, const QString &guid) con
     return {};
 }
 
-QJsonObject PhonePodcasts::showMessage(const QVariantMap &show) const
+QJsonObject PhonePodcasts::subsMessage() const
 {
-    const QString feed = show.value(QStringLiteral("feedUrl")).toString();
-    const QVariantList eps = m_podcasts->episodes(feed);
-    QJsonArray episodes;
-    QJsonArray funding, persons, value;
-    QString podcastGuid;
-    for (int i = 0; i < eps.size() && i < kEpisodesPerShow; ++i) {
-        const QVariantMap e = eps.at(i).toMap();
-        if (i == 0) {
-            funding = QJsonArray::fromVariantList(e.value(QStringLiteral("funding")).toList());
-            podcastGuid = e.value(QStringLiteral("podcastGuid")).toString();
-        }
-        const QDateTime date = QDateTime::fromString(e.value(QStringLiteral("dateStamp")).toString(),
-                                                     QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
-        QJsonObject o;
-        o.insert(QStringLiteral("guid"), e.value(QStringLiteral("guid")).toString());
-        o.insert(QStringLiteral("title"), e.value(QStringLiteral("title")).toString());
-        o.insert(QStringLiteral("url"), e.value(QStringLiteral("sourceUrl")).toString());   // the feed's address, never a local file
-        o.insert(QStringLiteral("date"), date.isValid() ? double(QDateTime(date.date(), date.time(), Qt::UTC).toMSecsSinceEpoch()) : 0.0);
-        o.insert(QStringLiteral("ms"), e.value(QStringLiteral("ms")).toDouble());
-        o.insert(QStringLiteral("played"), e.value(QStringLiteral("played")).toBool());
-        o.insert(QStringLiteral("image"), e.value(QStringLiteral("art")).toString());
-        o.insert(QStringLiteral("notes"), notes(e.value(QStringLiteral("description")).toString()));
-        o.insert(QStringLiteral("chaptersUrl"), e.value(QStringLiteral("chaptersUrl")).toString());
-        o.insert(QStringLiteral("transcriptUrl"), e.value(QStringLiteral("transcriptUrl")).toString());
-        o.insert(QStringLiteral("transcriptType"), e.value(QStringLiteral("transcriptType")).toString());
-        o.insert(QStringLiteral("season"), e.value(QStringLiteral("season")).toInt());
-        o.insert(QStringLiteral("number"), e.value(QStringLiteral("number")).toInt());
-        o.insert(QStringLiteral("persons"), QJsonArray::fromVariantList(e.value(QStringLiteral("persons")).toList()));
-        o.insert(QStringLiteral("value"), QJsonArray::fromVariantList(e.value(QStringLiteral("value")).toList()));
-        episodes.append(o);
-    }
-    QJsonObject m;
-    m.insert(QStringLiteral("t"), QStringLiteral("pod-show"));
-    m.insert(QStringLiteral("feed"), feed);
-    m.insert(QStringLiteral("title"), show.value(QStringLiteral("title")).toString());
-    m.insert(QStringLiteral("author"), show.value(QStringLiteral("author")).toString());
-    m.insert(QStringLiteral("image"), show.value(QStringLiteral("image")).toString());
-    m.insert(QStringLiteral("funding"), funding);
-    m.insert(QStringLiteral("podcastGuid"), podcastGuid);
-    m.insert(QStringLiteral("episodes"), episodes);
-    return m;
-}
-
-void PhonePodcasts::sendAll(const QString &phone)
-{
-    QJsonArray feeds;
+    QJsonArray shows;
     for (const QVariant &v : m_podcasts->shows()) {
-        const QJsonObject m = showMessage(v.toMap());
-        const QString feed = m.value(QStringLiteral("feed")).toString();
-        m_sent.insert(feed, QCryptographicHash::hash(QJsonDocument(m).toJson(QJsonDocument::Compact),
-                                                     QCryptographicHash::Sha1));
-        m_friends->sendMessage(m, phone);
-        feeds.append(feed);
+        const QVariantMap sh = v.toMap();
+        QJsonObject o;
+        o.insert(QStringLiteral("feed"), sh.value(QStringLiteral("feedUrl")).toString());
+        o.insert(QStringLiteral("title"), sh.value(QStringLiteral("title")).toString());
+        o.insert(QStringLiteral("image"), sh.value(QStringLiteral("image")).toString());
+        shows.append(o);
     }
-    QJsonObject done;
-    done.insert(QStringLiteral("t"), QStringLiteral("pod-done"));
-    done.insert(QStringLiteral("feeds"), feeds);
-    m_friends->sendMessage(done, phone);
+    QJsonObject played;
+    const auto pg = m_podcasts->playedGuids(kPlayedPerShow);
+    for (auto it = pg.cbegin(); it != pg.cend(); ++it)
+        played.insert(it.key(), QJsonArray::fromStringList(it.value()));
+    QJsonObject positions;
+    const auto pos = m_podcasts->positions();
+    for (auto it = pos.cbegin(); it != pos.cend(); ++it)
+        positions.insert(it.key(), QJsonArray{it->first, double(it->second)});
+    QJsonObject m = message("pod-subs");
+    m.insert(QStringLiteral("shows"), shows);
+    m.insert(QStringLiteral("played"), played);
+    m.insert(QStringLiteral("positions"), positions);
+    return m;
 }
 
 void PhonePodcasts::pushChanges()
@@ -181,29 +158,11 @@ void PhonePodcasts::pushChanges()
             phones << id;
     if (phones.isEmpty())
         return;
-    QSet<QString> still;
-    for (const QVariant &v : m_podcasts->shows()) {
-        const QJsonObject m = showMessage(v.toMap());
-        const QString feed = m.value(QStringLiteral("feed")).toString();
-        still.insert(feed);
-        const QByteArray h = QCryptographicHash::hash(QJsonDocument(m).toJson(QJsonDocument::Compact),
-                                                      QCryptographicHash::Sha1);
-        if (m_sent.value(feed) == h)
-            continue;
-        m_sent.insert(feed, h);
-        for (const QString &p : phones)
-            m_friends->sendMessage(m, p);
-    }
-    for (auto it = m_sent.begin(); it != m_sent.end();) {
-        if (still.contains(it.key())) {
-            ++it;
-            continue;
-        }
-        QJsonObject gone;
-        gone.insert(QStringLiteral("t"), QStringLiteral("pod-gone"));
-        gone.insert(QStringLiteral("feed"), it.key());
-        for (const QString &p : phones)
-            m_friends->sendMessage(gone, p);
-        it = m_sent.erase(it);
-    }
+    const QJsonObject subs = subsMessage();
+    const QByteArray h = QCryptographicHash::hash(QJsonDocument(subs).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1);
+    if (h == m_sent)
+        return;
+    m_sent = h;
+    for (const QString &p : phones)
+        m_friends->sendMessage(subs, p);
 }
