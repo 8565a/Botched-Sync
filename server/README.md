@@ -30,10 +30,24 @@ Two optional pieces run on a server:
 - A domain or subdomain whose DNS **A record** points at the server, for
   example `sync.example.com`. The installer gets a free HTTPS certificate for it.
 
+## Get the server files
+
+The server pieces have their own release, **server-latest**, on the
+[Releases](https://github.com/8565a/Botched-Sync/releases/tag/server-latest)
+page. It's rebuilt every time something in `server/` changes, apart from the app
+releases. Grab the installer straight onto the server:
+
+```bash
+wget https://github.com/8565a/Botched-Sync/releases/download/server-latest/install-relay.sh
+wget https://github.com/8565a/Botched-Sync/releases/download/server-latest/matrix-music-bot.sh
+```
+
+`botched-sync-server.tar.gz` on the same release has all of it, with this README.
+
 ## Install the relay (one script)
 
-`install-relay.sh` has the relay inside it. Copy it to the server and run it with
-your domain:
+`install-relay.sh` has the relay inside it. Copy it to the server (or download it
+from server-latest as above) and run it with your domain:
 
 ```bash
 scp server/install-relay.sh root@YOUR-SERVER:

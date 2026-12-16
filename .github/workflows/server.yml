@@ -1,0 +1,83 @@
+# Puts the server side of Botched Sync (the friend relay and the Matrix music request bot)
+# on its own release, "server-latest", separate from the app releases.
+#   - by itself on every push to main that changes server/
+#   - or Actions tab -> "Server release" -> Run workflow
+# Each run replaces the files on server-latest with the ones from that commit.
+name: Server release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # for creating the release and attaching the files
+
+concurrency:
+  group: server-latest
+  cancel-in-progress: false
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the scripts
+        working-directory: server
+        run: |
+          set -euo pipefail
+          bash -n install-relay.sh
+          bash -n matrix-music-bot.sh
+          python3 -m py_compile botched_relay.py music_request_bot.py
+          # each installer carries its own copy of the Python; they must match the files next to them
+          sed -n "/<<'BOTCHED_RELAY_PY'/,/^BOTCHED_RELAY_PY\$/p" install-relay.sh | sed '1d;$d' \
+            | diff -u botched_relay.py - || { echo "::error::install-relay.sh has a different copy of botched_relay.py"; exit 1; }
+          sed -n "/<<'MUSIC_BOT_PY'/,/^MUSIC_BOT_PY\$/p" matrix-music-bot.sh | sed '1d;$d' \
+            | diff -u music_request_bot.py - || { echo "::error::matrix-music-bot.sh has a different copy of music_request_bot.py"; exit 1; }
+
+      - name: Pack the server files
+        run: |
+          set -euo pipefail
+          mkdir -p dist/botched-sync-server
+          cp server/install-relay.sh server/matrix-music-bot.sh \
+             server/botched_relay.py server/music_request_bot.py \
+             server/botched-relay.service server/README.md LICENSE \
+             dist/botched-sync-server/
+          chmod +x dist/botched-sync-server/*.sh
+          tar -C dist -czf dist/botched-sync-server.tar.gz botched-sync-server
+          cp server/install-relay.sh server/matrix-music-bot.sh \
+             server/botched_relay.py server/music_request_bot.py \
+             server/botched-relay.service dist/
+
+      - name: Put them on server-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: server-latest
+        run: |
+          set -euo pipefail
+          NOTES="The server side of Botched Sync: the friend sync relay and the Matrix music request bot.
+          Rebuilt from commit ${GITHUB_SHA::7} whenever server/ changes on main.
+
+          Relay (needed for friend sync, listen parties and requests), on an Ubuntu or Debian server:
+              wget https://github.com/${GITHUB_REPOSITORY}/releases/download/server-latest/install-relay.sh
+              sudo bash install-relay.sh sync.example.com
+
+          Music request bot (optional, for groups on Matrix), on the Matrix server, after the relay:
+              wget https://github.com/${GITHUB_REPOSITORY}/releases/download/server-latest/matrix-music-bot.sh
+              sudo bash matrix-music-bot.sh
+
+          Both are safe to run again to update. botched-sync-server.tar.gz has everything, with the README."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+              --title "Botched Sync server (latest build)" --notes "$NOTES"
+          fi
+          # move the tag to this commit so the release's source matches its files
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+          gh release upload "$TAG" dist/*.sh dist/*.py dist/*.service dist/*.tar.gz --clobber
