@@ -95,6 +95,8 @@ public:
     // Where you stopped in each episode, shared with your phone (phonepodcasts.cpp).
     // Each spot carries when it was set, so the newest one wins between the two.
     Q_INVOKABLE double positionFor(const QString &guid) const;
+    // Your place in each episode on the Zune: kept when it moved since the last time it was plugged in.
+    Q_INVOKABLE int takeZuneSpots(const QVariantList &onZune);
     Q_INVOKABLE void savePosition(const QString &feedUrl, const QString &guid, double positionMs, double durationMs);
     void setPositionFrom(const QString &guid, double positionMs, qint64 at);   // from the phone: no echo
     QHash<QString, QPair<double, qint64>> positions() const { return m_positions; }

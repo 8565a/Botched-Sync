@@ -768,9 +768,16 @@ Window {
     //  1. first time this Zune is seen: copy everything on it to this computer;
     //  2. after that: take off the Zune the songs you deleted here, then the usual top-up.
     property bool removalsCheckedThisConnection: false
+    property bool spotsTakenThisConnection: false
     function zuneConnected() {
         if (!device.connected || device.busy || device.info.authOk !== true || library.scanning) return
         if (zuneStopped) return   // you pressed cancel: nothing more by itself until it's plugged in again
+        if (!spotsTakenThisConnection) {
+            // where you got to on the Zune, before anything comes off it (your phone hears about it too)
+            spotsTakenThisConnection = true
+            podcasts.takeZuneSpots(device.podcasts)
+            library.takeZuneBookSpots(device.audiobooks)
+        }
         const name = device.info.name || "zune"
         // Copying songs off the Zune happens only the first time a Zune connects.
         if (!library.zuneSeen(name)) {
@@ -1265,7 +1272,7 @@ Window {
         }
         function onConnectedChanged() {
             if (device.connected) { root.musicSyncPending = true; Qt.callLater(root.zuneConnected) }
-            else { root.importCheckedThisConnection = false; root.removalsCheckedThisConnection = false; root.finishedCheckedThisConnection = false; root.podcastsSyncedThisConnection = false; root.zuneStopped = false; root.playsReadThisConnection = false; root.albumsFixedThisConnection = false }
+            else { root.importCheckedThisConnection = false; root.removalsCheckedThisConnection = false; root.finishedCheckedThisConnection = false; root.podcastsSyncedThisConnection = false; root.zuneStopped = false; root.playsReadThisConnection = false; root.albumsFixedThisConnection = false; root.spotsTakenThisConnection = false }
         }
         function onSongsCopied(copied, failed, folder) {
             library.rescan()

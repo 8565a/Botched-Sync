@@ -4,6 +4,7 @@
 
 #include "zune.h"
 #include "zunerestore.h"
+#include "zunespots.h"
 #include "firmwareplan.h"
 
 #include <QBuffer>
@@ -1249,6 +1250,18 @@ void DeviceWorker::readDevice()
         info.insert(QStringLiteral("photoBytes"), photoBytes);
         zune_free_scan(lib);
 
+        // Where you are in each episode and book part on the Zune.
+        QHash<uint32_t, uint32_t> spotMs;
+        {
+            ZuneSpot *spots = nullptr;
+            int spotCount = 0;
+            if (zune_read_spots(m_dev, &spots, &spotCount) == 0) {
+                for (int i = 0; i < spotCount; ++i)
+                    spotMs.insert(spots[i].item_id, spots[i].ms);
+                free(spots);
+            }
+        }
+
         ZunePodcastEpisode *episodes = nullptr;
         int episodeCount = 0;
         double podcastBytes = 0;
@@ -1298,6 +1311,8 @@ void DeviceWorker::readDevice()
                 m.insert(QStringLiteral("sourceUrl"), source.value(e.item_id).second);
                 // only true when the Zune says so (unknown is never "played")
                 m.insert(QStringLiteral("played"), haveStates && played.value(e.item_id, false));
+                if (spotMs.contains(e.item_id))
+                    m.insert(QStringLiteral("spotMs"), double(spotMs.value(e.item_id)));
                 podcasts.append(m);
             }
             zune_free_podcast_episodes(episodes, episodeCount);
@@ -1324,6 +1339,11 @@ void DeviceWorker::readDevice()
                 m.insert(QStringLiteral("ms"), double(p.duration_ms));
                 m.insert(QStringLiteral("size"), double(p.filesize));
                 m.insert(QStringLiteral("path"), QString());
+                m.insert(QStringLiteral("book"), fromC(p.book_title));
+                m.insert(QStringLiteral("author"), fromC(p.author));
+                m.insert(QStringLiteral("partNo"), int(p.part_number));
+                if (spotMs.contains(p.item_id))
+                    m.insert(QStringLiteral("spotMs"), double(spotMs.value(p.item_id)));
                 audiobooks.append(m);
             }
             zune_free_audiobook_parts(parts, partCount);

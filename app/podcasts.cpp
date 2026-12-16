@@ -843,6 +843,53 @@ QVariantList Podcasts::finishedOnZune(const QVariantList &onZune) const
     return out;
 }
 
+int Podcasts::takeZuneSpots(const QVariantList &onZune)
+{
+    // What the Zune said last time, so a place that moved means you listened there since.
+    QSettings settings;
+    const QVariantMap seen = settings.value(QStringLiteral("podcasts/zuneSpots")).toMap();
+    QVariantMap now;
+    QHash<QString, QVariantList> byFeed;
+    int taken = 0;
+    if (m_positions.isEmpty())
+        loadPositions();
+    for (const QVariant &v : onZune) {
+        const QVariantMap z = v.toMap();
+        if (!z.contains(QStringLiteral("spotMs")))
+            continue;
+        const QString feed = z.value(QStringLiteral("feedUrl")).toString();
+        const QString from = z.value(QStringLiteral("sourceUrl")).toString();
+        if (feed.isEmpty() || from.isEmpty())
+            continue;
+        const QString key = feed + QChar(0x1F) + from;
+        const double ms = z.value(QStringLiteral("spotMs")).toDouble();
+        now.insert(key, ms);
+        if (z.value(QStringLiteral("played")).toBool())
+            continue;   // finished there: marked played instead
+        const bool known = seen.contains(key);
+        if (known && qAbs(seen.value(key).toDouble() - ms) < 2000)
+            continue;   // not listened to on the Zune since last time
+        if (showIndex(feed) < 0)
+            continue;
+        if (!byFeed.contains(feed))
+            byFeed.insert(feed, episodes(feed));
+        for (const QVariant &e : byFeed.value(feed)) {
+            const QVariantMap m = e.toMap();
+            if (m.value(QStringLiteral("sourceUrl")).toString() != from)
+                continue;
+            const QString guid = m.value(QStringLiteral("guid")).toString();
+            // first time this episode is seen on the Zune: only fill in a place we don't have
+            if (!known && (ms < 5000 || m_positions.value(guid).first > 0))
+                break;
+            savePosition(feed, guid, ms, z.value(QStringLiteral("ms")).toDouble());
+            ++taken;
+            break;
+        }
+    }
+    settings.setValue(QStringLiteral("podcasts/zuneSpots"), now);
+    return taken;
+}
+
 int Podcasts::zuneCount() const
 {
     const int n = QSettings().value(QStringLiteral("podcasts/zuneCount"), 3).toInt();

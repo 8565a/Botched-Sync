@@ -97,6 +97,7 @@ qt_add_executable(zunesync
     app/firmwareplan.h app/firmwareplan.cpp app/firmwarecatalog.h
     app/cabfiles.h app/cabfiles.cpp
     app/zunerestore.h app/zunerestore.c
+    app/zunespots.h app/zunespots.c
     app/podcasts.h app/podcasts.cpp
     app/phonepodcasts.h app/phonepodcasts.cpp
     app/phonebooks.h app/phonebooks.cpp
@@ -196,11 +197,11 @@ target_link_libraries(zunesync PRIVATE
     PkgConfig::TAGLIB PkgConfig::MPV PkgConfig::CRYPTO libzune)
 # Firmware restore (app/zunerestore.c) talks PTP through libzune's own session,
 # so it needs libzune's internal headers (for that one file only).
-set_source_files_properties(app/zunerestore.c PROPERTIES
+set_source_files_properties(app/zunerestore.c app/zunespots.c PROPERTIES
     INCLUDE_DIRECTORIES "${LIBZUNE_DIR}/src;${LIBZUNE_DIR}/include"
     COMPILE_DEFINITIONS _GNU_SOURCE)
 if(WIN32)
-    set_source_files_properties(app/zunerestore.c PROPERTIES COMPILE_OPTIONS
+    set_source_files_properties(app/zunerestore.c app/zunespots.c PROPERTIES COMPILE_OPTIONS
         "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/compat/zune_win32.h;-I${CMAKE_CURRENT_SOURCE_DIR}/windows/compat")
 endif()
 if(WIN32)

@@ -3572,6 +3572,42 @@ QVariantMap Library::bookPosition(const QString &infoKey) const
     return {{QStringLiteral("part"), a.at(0).toInt()}, {QStringLiteral("ms"), a.at(1).toDouble()}};
 }
 
+int Library::takeZuneBookSpots(const QVariantList &onZune)
+{
+    QSettings settings;
+    const QVariantMap seen = settings.value(QStringLiteral("books/zuneSpots")).toMap();
+    QVariantMap now;
+    loadBookPositions();
+    // per book: the part you moved on most recently (the furthest one that changed)
+    QHash<QString, QPair<int, double>> moved;
+    for (const QVariant &v : onZune) {
+        const QVariantMap z = v.toMap();
+        if (!z.contains(QStringLiteral("spotMs")))
+            continue;
+        const QString book = z.value(QStringLiteral("book")).toString();
+        const int part = z.value(QStringLiteral("partNo")).toInt();
+        if (book.isEmpty() || part < 1)
+            continue;
+        const QString infoKey = bookInfoKey(z.value(QStringLiteral("author")).toString(), book);
+        const QString key = infoKey + QChar(0x1F) + QString::number(part);
+        const double ms = z.value(QStringLiteral("spotMs")).toDouble();
+        now.insert(key, ms);
+        const bool known = seen.contains(key);
+        if (known && qAbs(seen.value(key).toDouble() - ms) < 2000)
+            continue;
+        if (!known && (ms < 5000 || m_bookPos.contains(infoKey)))
+            continue;   // first look at this part: only fill in a place we don't have
+        if (ms < 5000)
+            continue;   // back at the start of a part: a later part says more
+        if (!moved.contains(infoKey) || moved.value(infoKey).first < part)
+            moved.insert(infoKey, qMakePair(part, ms));
+    }
+    for (auto it = moved.cbegin(); it != moved.cend(); ++it)
+        saveBookPosition(it.key(), it->first, it->second);
+    settings.setValue(QStringLiteral("books/zuneSpots"), now);
+    return int(moved.size());
+}
+
 void Library::saveBookPosition(const QString &infoKey, int part, double ms)
 {
     if (infoKey.isEmpty() || part < 1)

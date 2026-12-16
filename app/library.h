@@ -159,6 +159,8 @@ public:
     // Where you are in each book (part number from 1, and the spot in it), shared with your
     // phone (phonebooks.cpp). Each spot carries when it was set; the newest one wins.
     Q_INVOKABLE QVariantMap bookPosition(const QString &infoKey) const;   // { part, ms } or empty
+    // Your place in each book on the Zune: kept when it moved since the last time it was plugged in.
+    Q_INVOKABLE int takeZuneBookSpots(const QVariantList &onZune);
     Q_INVOKABLE void saveBookPosition(const QString &infoKey, int part, double ms);
     void setBookPositionFrom(const QString &infoKey, int part, double ms, qint64 at);   // from the phone
     QJsonObject bookPositions() const;       // infoKey -> [part, ms, at]
