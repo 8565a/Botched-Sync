@@ -66,6 +66,14 @@ public:
     // Audiobooks: cover and series from Audible's catalog, cover from Open Library
     // if Audible has none. all = look every book up again (otherwise only new ones).
     Q_INVOKABLE void findBookInfo(bool all = false);
+    // Look up again every book that has no cover at all (its own or a downloaded one).
+    Q_INVOKABLE void findMissingBookCovers();
+    // Pick a book's cover yourself: covers from Audible and Open Library for a title and
+    // author (bookCoverResults), then the one you click, or an image file of your own.
+    // A cover you pick wins over the book's own.
+    Q_INVOKABLE void searchBookCovers(const QString &title, const QString &author);
+    Q_INVOKABLE void applyBookCover(const QString &infoKey, const QString &url);
+    Q_INVOKABLE bool applyBookCoverFile(const QString &infoKey, const QUrl &file);
 
     // Covers for requested albums (ones nobody has yet), from MusicBrainz and the
     // Cover Art Archive. Returns the cover URL if known, "" otherwise, and looks it
@@ -88,6 +96,9 @@ signals:
     void posterResult(const QString &kind, const QString &name, bool found, const QString &message);
     void statusChanged();
     void requestCoversChanged();
+    // results: [{ cover, thumb, title, artist, year, hasCover, source }]
+    void bookCoverResults(const QString &title, const QString &author, const QVariantList &results);
+    void bookCoverApplied(const QString &infoKey, bool ok);
 
 private:
     using MbCallback = std::function<void(const QVariantList &results, const QString &error)>;

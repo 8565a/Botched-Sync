@@ -159,6 +159,8 @@ public:
     QVariantList booksNeedingInfo(bool all) const;   // [{ infoKey, title, author }]
     QString bookCoverPath(const QString &infoKey) const;
     void setBookInfo(const QString &infoKey, const QVariantMap &info);  // { series, seq, asin, source }
+    // The cover at bookCoverPath(infoKey) is one you picked: it wins over the book's own.
+    void useChosenBookCover(const QString &infoKey);
 
     // Official names from TheTVDB / TMDB. Display only: files are never renamed.
     // key = the show's folder name or the movie's file title.

@@ -432,19 +432,63 @@ QString bookInfoKey(const QString &author, const QString &title)
 // Work out each audiobook's book folder, title, author and folder-based series.
 //   Author/Book/part.mp3            Author/Series/Book 2 - Title/part.mp3
 //   Author/Book/CD1/part.mp3        Book/part.m4b
+//   Book.m4b, Author/Book.m4b, Author/Series/2 - Book.m4b   (each .m4b is a book of its own)
+//   Author/part.mp3 of several books in one folder           (split by album tag)
 void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString &artDir)
 {
     static const QRegularExpression disc(QStringLiteral("^(cd|disc|disk|part)\\s*\\d+$"), QRegularExpression::CaseInsensitiveOption);
     const QString rootClean = QDir::cleanPath(root);
-    QHash<QString, QVector<int>> byDir;
+    // First by folder (CD1/Disc 2 folders count as the folder above them).
+    QHash<QString, QVector<int>> folders;
     for (int i = 0; i < items.size(); ++i) {
         QString dir = QFileInfo(items[i].path).absolutePath();
         if (disc.match(QFileInfo(dir).fileName()).hasMatch() && QDir::cleanPath(dir) != rootClean)
             dir = QFileInfo(dir).absolutePath();
-        if (QDir::cleanPath(dir) == rootClean)   // a single file right in the folder: its own book
-            dir = items[i].path;
-        items[i].bookDir = dir;
-        byDir[dir].append(i);
+        folders[dir].append(i);
+    }
+    // Then into books. Each key is the book's folder, or the file itself for a one-file book;
+    // a folder holding several books (by album tag) gets a key per book: folder + 0x1F + album.
+    QHash<QString, QVector<int>> byDir;
+    QSet<QString> virtualBooks;   // keys that aren't a real folder or file
+    for (auto f = folders.constBegin(); f != folders.constEnd(); ++f) {
+        const QString &dir = f.key();
+        const QVector<int> &idx = f.value();
+        const bool atRoot = QDir::cleanPath(dir) == rootClean;
+        // How many different albums the parts in this folder carry (untagged ones aside).
+        QSet<QString> albums;
+        bool allTagged = true;
+        for (int i : idx) {
+            const QString al = items[i].album.trimmed();
+            if (al.isEmpty() || al.compare(QLatin1String("Unknown Album"), Qt::CaseInsensitive) == 0) allTagged = false;
+            else albums.insert(al.toLower());
+        }
+        const bool severalBooks = albums.size() > 1 && allTagged;
+        for (int i : idx) {
+            QString key = dir;
+            const QString al = items[i].album.trimmed();
+            if (atRoot || items[i].path.endsWith(QLatin1String(".m4b"), Qt::CaseInsensitive)) {
+                // A file right in the audiobooks folder, and any .m4b (a whole book in one file), is its own book...
+                key = items[i].path;
+                // ...unless it's one of several .m4b parts of the same book in this folder.
+                if (!atRoot && !al.isEmpty() && albums.size() == 1 && allTagged && idx.size() > 1) {
+                    bool allM4b = true;
+                    for (int j : idx)
+                        if (!items[j].path.endsWith(QLatin1String(".m4b"), Qt::CaseInsensitive)) allM4b = false;
+                    if (allM4b && QSet<QString>{al.toLower()} == albums && idx.size() <= 8) {
+                        // one album tag across a handful of .m4b files: parts of one book
+                        bool sameAuthor = true;
+                        for (int j : idx)
+                            if (items[j].author != items[idx.first()].author) sameAuthor = false;
+                        if (sameAuthor) key = dir;
+                    }
+                }
+            } else if (severalBooks) {
+                key = dir + QChar(0x1F) + al;   // parts of different books in one folder
+                virtualBooks.insert(key);
+            }
+            items[i].bookDir = key;
+            byDir[key].append(i);
+        }
     }
     QHash<QString, QString> artByDir, embeddedFound;
     QHash<QString, int> embeddedTries;
@@ -452,8 +496,13 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
         const QString dir = it.key();
         const QVector<int> &idx = it.value();
         const MediaItem &first = items[idx.first()];
-        const QStringList rel = QDir(rootClean).relativeFilePath(dir).split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        const QString folderName = QFileInfo(dir).isFile() ? QFileInfo(dir).completeBaseName() : QFileInfo(dir).fileName();
+        const bool isVirtual = virtualBooks.contains(dir);
+        const QString realDir = isVirtual ? dir.section(QChar(0x1F), 0, 0) : dir;
+        QStringList rel = QDir(rootClean).relativeFilePath(realDir).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (isVirtual)
+            rel << dir.section(QChar(0x1F), 1);   // as if the book had a folder of its own
+        const QString folderName = isVirtual ? dir.section(QChar(0x1F), 1)
+                                 : QFileInfo(dir).isFile() ? QFileInfo(dir).completeBaseName() : QFileInfo(dir).fileName();
 
         // Title: the album tag most parts share, else the folder name.
         QHash<QString, int> albums, authors;
@@ -484,7 +533,7 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
 
         // Cover: an image in the book's folder, else one inside the first file.
         QString art;
-        if (!QFileInfo(dir).isFile())
+        if (!isVirtual && !QFileInfo(dir).isFile())
             art = findArt(dir, artByDir);
         if (art.isEmpty()) {
             Track t;
@@ -3115,6 +3164,9 @@ void Library::setBookInfo(const QString &infoKey, const QVariantMap &info)
 {
     QJsonObject o = QJsonObject::fromVariantMap(info);
     o.insert(QStringLiteral("at"), QDateTime::currentSecsSinceEpoch());
+    // a cover you picked stays picked when the book is looked up again
+    if (m_bookInfo.value(infoKey).toObject().value(QStringLiteral("chosen")).toBool() && !o.contains(QStringLiteral("chosen")))
+        o.insert(QStringLiteral("chosen"), true);
     m_bookInfo.insert(infoKey, o);
     QSaveFile f(bookInfoPath());
     if (f.open(QIODevice::WriteOnly)) {
@@ -3123,6 +3175,15 @@ void Library::setBookInfo(const QString &infoKey, const QVariantMap &info)
     }
     ++m_revision;
     emit changed();
+}
+
+void Library::useChosenBookCover(const QString &infoKey)
+{
+    QVariantMap info = m_bookInfo.value(infoKey).toObject().toVariantMap();
+    info.insert(QStringLiteral("chosen"), true);
+    if (info.value(QStringLiteral("source")).toString().isEmpty())
+        info.insert(QStringLiteral("source"), QStringLiteral("you"));
+    setBookInfo(infoKey, info);
 }
 
 QVariantMap Library::bookMap(const MediaItem &first, int parts, qint64 ms) const
@@ -3135,9 +3196,12 @@ QVariantMap Library::bookMap(const MediaItem &first, int parts, qint64 ms) const
         series = first.folderSeries;
         index = first.folderSeriesIndex;
     }
-    // Your own cover (in the folder or the file) wins over a downloaded one.
+    // A cover you picked wins; then the book's own (in the folder or the file); then a downloaded one.
     QString art = first.thumb;
-    if (art.isEmpty() && QFileInfo::exists(bookCoverPath(infoKey)))
+    const bool chosen = info.value(QStringLiteral("chosen")).toBool() && QFileInfo::exists(bookCoverPath(infoKey));
+    if (chosen)   // ?v= so a newly picked cover isn't the old picture from the image cache
+        art = urlFor(bookCoverPath(infoKey)) + QStringLiteral("?v=") + QString::number(info.value(QStringLiteral("at")).toInteger());
+    else if (art.isEmpty() && QFileInfo::exists(bookCoverPath(infoKey)))
         art = urlFor(bookCoverPath(infoKey));
 
     QVariantMap v;
@@ -3306,7 +3370,7 @@ QVariantList Library::booksNeedingInfo(bool all) const
         v.insert(QStringLiteral("infoKey"), key);
         v.insert(QStringLiteral("title"), m.bookTitle);
         v.insert(QStringLiteral("author"), m.bookAuthor);
-        v.insert(QStringLiteral("hasCover"), !m.thumb.isEmpty());
+        v.insert(QStringLiteral("hasCover"), !m.thumb.isEmpty() || o.value(QStringLiteral("chosen")).toBool());
         out.append(v);
     }
     return out;

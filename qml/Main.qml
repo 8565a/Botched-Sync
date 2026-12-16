@@ -1074,12 +1074,20 @@ Window {
     Component { id: genreDialog; GenreDialog {} }
     // Album art from a file (right-click an album > Find album art > choose an image file).
     // The desktop's own file chooser, opened from C++ (QML's FileDialog didn't open in the AppImage).
+    function chooseBookCoverFile(infoKey) {
+        const path = background.pickFile("choose a cover image", "Images (*.jpg *.jpeg *.png *.webp *.bmp);;All files (*)")
+        if (path !== "") artFinder.applyBookCoverFile(infoKey, library.urlFromPath(path))
+    }
+    function findBookCover(book) {
+        openDialog(bookCoverDialog, { infoKey: book.infoKey, title: book.title, author: book.author })
+    }
     function chooseCoverFile(artist, album) {
         const path = background.pickFile("choose a cover image", "Images (*.jpg *.jpeg *.png *.webp *.bmp);;All files (*)")
         if (path !== "") artFinder.applyFile(artist, album, library.urlFromPath(path))
     }
     Component { id: tagFixDialog; TagFixDialog {} }
     Component { id: restoreDialog; RestoreDialog {} }
+    Component { id: bookCoverDialog; BookCoverDialog {} }
 
     Connections {
         target: jellyfin

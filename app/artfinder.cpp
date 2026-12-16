@@ -1480,3 +1480,137 @@ void ArtFinder::saveRequestCovers() const
         f.commit();
     }
 }
+
+// ---------------------------------------------------------------------------
+// Book covers: every book without one, or one you pick.
+
+void ArtFinder::findMissingBookCovers()
+{
+    for (const QVariant &v : m_library->booksNeedingInfo(true)) {
+        const QVariantMap b = v.toMap();
+        if (!b.value(QStringLiteral("hasCover")).toBool()
+            && !QFileInfo::exists(m_library->bookCoverPath(b.value(QStringLiteral("infoKey")).toString())))
+            m_bookQueue.append(v);
+    }
+    if (!m_booksActive) {
+        m_booksFound = 0;
+        bookNext();
+    }
+}
+
+void ArtFinder::searchBookCovers(const QString &title, const QString &author)
+{
+    struct Pending { QVariantList audible, openLibrary; int left = 2; };
+    auto pending = std::make_shared<Pending>();
+    auto done = [this, pending, title, author] {
+        if (--pending->left > 0)
+            return;
+        emit bookCoverResults(title, author, pending->audible + pending->openLibrary);
+    };
+    const QString t = searchTitle(title);
+    QString a = author;
+    if (a.compare(QLatin1String("Unknown Author"), Qt::CaseInsensitive) == 0)
+        a.clear();
+
+    QUrl au(QStringLiteral("https://api.audible.com/1.0/catalog/products"));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("title"), t);
+    if (!a.isEmpty())
+        q.addQueryItem(QStringLiteral("author"), a);
+    q.addQueryItem(QStringLiteral("response_groups"), QStringLiteral("media,contributors,product_desc"));
+    q.addQueryItem(QStringLiteral("image_sizes"), QStringLiteral("252,500,1000"));
+    q.addQueryItem(QStringLiteral("num_results"), QStringLiteral("12"));
+    au.setQuery(q);
+    QNetworkRequest req(au);
+    req.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    req.setTransferTimeout(20000);
+    QNetworkReply *r1 = m_net.get(req);
+    connect(r1, &QNetworkReply::finished, this, [r1, pending, done] {
+        r1->deleteLater();
+        for (const QJsonValue &v : QJsonDocument::fromJson(r1->readAll()).object().value(QStringLiteral("products")).toArray()) {
+            const QJsonObject p = v.toObject();
+            const QJsonObject img = p.value(QStringLiteral("product_images")).toObject();
+            QString big = img.value(QStringLiteral("1000")).toString();
+            if (big.isEmpty()) big = img.value(QStringLiteral("500")).toString();
+            if (big.isEmpty()) continue;
+            QStringList authors;
+            for (const QJsonValue &x : p.value(QStringLiteral("authors")).toArray())
+                authors << x.toObject().value(QStringLiteral("name")).toString();
+            QVariantMap m;
+            m.insert(QStringLiteral("cover"), big);
+            m.insert(QStringLiteral("thumb"), img.value(QStringLiteral("252")).toString().isEmpty() ? big : img.value(QStringLiteral("252")).toString());
+            m.insert(QStringLiteral("title"), p.value(QStringLiteral("title")).toString());
+            m.insert(QStringLiteral("artist"), authors.join(QStringLiteral(", ")));
+            m.insert(QStringLiteral("year"), p.value(QStringLiteral("release_date")).toString().left(4));
+            m.insert(QStringLiteral("hasCover"), true);
+            m.insert(QStringLiteral("source"), QStringLiteral("Audible"));
+            pending->audible.append(m);
+        }
+        done();
+    });
+
+    QUrl ol(QStringLiteral("https://openlibrary.org/search.json"));
+    QUrlQuery q2;
+    q2.addQueryItem(QStringLiteral("title"), t);
+    if (!a.isEmpty())
+        q2.addQueryItem(QStringLiteral("author"), a);
+    q2.addQueryItem(QStringLiteral("limit"), QStringLiteral("12"));
+    q2.addQueryItem(QStringLiteral("fields"), QStringLiteral("title,author_name,cover_i,first_publish_year"));
+    ol.setQuery(q2);
+    QNetworkRequest req2(ol);
+    req2.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    req2.setTransferTimeout(20000);
+    QNetworkReply *r2 = m_net.get(req2);
+    connect(r2, &QNetworkReply::finished, this, [r2, pending, done] {
+        r2->deleteLater();
+        for (const QJsonValue &v : QJsonDocument::fromJson(r2->readAll()).object().value(QStringLiteral("docs")).toArray()) {
+            const QJsonObject d = v.toObject();
+            const int id = d.value(QStringLiteral("cover_i")).toInt();
+            if (id <= 0) continue;
+            QStringList authors;
+            for (const QJsonValue &x : d.value(QStringLiteral("author_name")).toArray())
+                authors << x.toString();
+            QVariantMap m;
+            m.insert(QStringLiteral("cover"), QStringLiteral("https://covers.openlibrary.org/b/id/%1-L.jpg").arg(id));
+            m.insert(QStringLiteral("thumb"), QStringLiteral("https://covers.openlibrary.org/b/id/%1-M.jpg").arg(id));
+            m.insert(QStringLiteral("title"), d.value(QStringLiteral("title")).toString());
+            m.insert(QStringLiteral("artist"), authors.join(QStringLiteral(", ")));
+            const int y = d.value(QStringLiteral("first_publish_year")).toInt();
+            m.insert(QStringLiteral("year"), y > 0 ? QString::number(y) : QString());
+            m.insert(QStringLiteral("hasCover"), true);
+            m.insert(QStringLiteral("source"), QStringLiteral("Open Library"));
+            pending->openLibrary.append(m);
+        }
+        done();
+    });
+}
+
+void ArtFinder::applyBookCover(const QString &infoKey, const QString &url)
+{
+    fetchCover(QUrl(url), [this, infoKey](const QByteArray &data) {
+        QImage img;
+        const bool ok = !data.isEmpty() && img.loadFromData(data);
+        if (ok) {
+            if (img.width() > 1000 || img.height() > 1000)
+                img = img.scaled(1000, 1000, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            img.convertToFormat(QImage::Format_RGB32).save(m_library->bookCoverPath(infoKey), "JPG", 90);
+            m_library->useChosenBookCover(infoKey);
+        }
+        emit bookCoverApplied(infoKey, ok);
+    });
+}
+
+bool ArtFinder::applyBookCoverFile(const QString &infoKey, const QUrl &file)
+{
+    QImage img(file.toLocalFile());
+    if (img.isNull()) {
+        emit bookCoverApplied(infoKey, false);
+        return false;
+    }
+    if (img.width() > 1000 || img.height() > 1000)
+        img = img.scaled(1000, 1000, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    img.convertToFormat(QImage::Format_RGB32).save(m_library->bookCoverPath(infoKey), "JPG", 90);
+    m_library->useChosenBookCover(infoKey);
+    emit bookCoverApplied(infoKey, true);
+    return true;
+}

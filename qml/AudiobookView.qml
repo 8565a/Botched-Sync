@@ -11,6 +11,7 @@ Item {
     property var book: null                // open book page
     property string pickedSeries: ""
     property string pickedAuthor: ""
+    property string openSeries: ""         // books: a series tile you opened
 
     readonly property var books: rev >= 0 ? library.audiobooks() : []
     readonly property var seriesList: rev >= 0 && mode === "series" ? library.audiobookSeries() : []
@@ -24,6 +25,38 @@ Item {
     }
     onSeriesListChanged: if (pickedSeries === "" && seriesList.length > 0) pickedSeries = seriesList[0].name
     onAuthorsChanged: if (pickedAuthor === "" && authors.length > 0) pickedAuthor = authors[0]
+
+    // The books grid: a series is one tile (its first book's cover); click it for its books.
+    function stacked(list) {
+        var out = [], bySeries = {}
+        for (var i = 0; i < list.length; i++) {
+            const b = list[i]
+            if (b.series === "") { out.push(b); continue }
+            var s = bySeries[b.series]
+            if (!s) {
+                s = { isSeries: true, series: b.series, key: "series\u001f" + b.series, title: b.series,
+                      art: b.art, author: b.author, count: 0, firstIndex: b.seriesIndex > 0 ? b.seriesIndex : 1e9 }
+                bySeries[b.series] = s
+                out.push(s)
+            }
+            s.count++
+            const idx = b.seriesIndex > 0 ? b.seriesIndex : 1e9
+            if (idx < s.firstIndex || (s.art === "" && b.art !== "")) { if (idx < s.firstIndex) s.firstIndex = idx; if (b.art !== "") s.art = b.art }
+        }
+        return out.map(function(t) {
+            if (!t.isSeries) return Object.assign({}, t, { artist: t.seriesLabel !== "" ? t.seriesLabel : t.author })
+            // a series with one book is just that book
+            if (t.count === 1) {
+                for (var j = 0; j < list.length; j++)
+                    if (list[j].series === t.series) return Object.assign({}, list[j], { artist: list[j].seriesLabel || list[j].author })
+            }
+            return Object.assign({}, t, { artist: t.count + " books  ·  " + t.author })
+        })
+    }
+    function pick(b) {
+        if (b.isSeries) ab.openSeries = b.series
+        else ab.book = b
+    }
 
     // Grid tiles: the second line says where the book sits in its series.
     function tiles(list, numbered) {
@@ -39,7 +72,8 @@ Item {
             { text: "Play", action: function() { root.playList(library.bookParts(b.key), 0) } },
             { text: "Open", action: function() { ab.book = b } },
             { text: "Send to Zune", action: function() { root.sendAudiobookToZune(library.bookParts(b.key), b.art) } },
-            { text: "Look up cover and series again", action: function() { artFinder.findBookInfo(true) } },
+            { text: "Find cover...", action: function() { root.findBookCover(b) } },
+            { text: "Look up every book's cover and series again", action: function() { artFinder.findBookInfo(true) } },
             { separator: true },
             { text: "Open file location", action: function() { root.openFolderOf(library.bookParts(b.key)[0].path) } }
         ]
@@ -57,6 +91,12 @@ Item {
             weight: Font.DemiBold
             onPicked: (name) => ab.mode = name
         }
+        LinkText {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "find missing covers"
+            font.pixelSize: 12
+            onClicked: artFinder.findMissingBookCovers()
+        }
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: artFinder.status
@@ -70,17 +110,24 @@ Item {
         anchors { top: top.bottom; topMargin: 14; left: parent.left; right: parent.right; bottom: parent.bottom }
         visible: ab.book === null
 
-        // books
+        // books (a series is one tile; open it for its books in order)
+        LinkText {
+            id: seriesBack
+            visible: ab.mode === "books" && ab.openSeries !== ""
+            text: "‹ all audiobooks"
+            font.pixelSize: 15
+            onClicked: ab.openSeries = ""
+        }
         AlbumGrid {
-            anchors.fill: parent
+            anchors { fill: parent; topMargin: seriesBack.visible ? seriesBack.height + 10 : 0 }
             visible: ab.mode === "books"
-            header: "BOOK"
+            header: ab.openSeries !== "" ? ab.openSeries.toUpperCase() + "  ·  IN ORDER" : "BOOK"
             tile: 150
-            albums: ab.tiles(ab.books, false)
+            albums: ab.openSeries !== "" ? ab.tiles(library.booksInSeries(ab.openSeries), true) : ab.stacked(ab.books)
             emptyText: library.scanning ? "scanning..." : "no audiobooks in " + library.audiobookFolder + " yet. pick a different folder in settings."
-            onPicked: (b) => ab.book = b
-            onActivated: (b) => ab.book = b
-            onContextMenu: (b, x, y) => root.showMenu(ab.bookMenu(b), x, y)
+            onPicked: (b) => ab.pick(b)
+            onActivated: (b) => ab.pick(b)
+            onContextMenu: (b, x, y) => { if (!b.isSeries) root.showMenu(ab.bookMenu(b), x, y) }
         }
 
         // series: pick one on the left, its books in order on the right
@@ -144,7 +191,7 @@ Item {
 
         LinkText {
             id: back
-            text: "‹ all audiobooks"
+            text: ab.mode === "books" && ab.openSeries !== "" ? "‹ " + ab.openSeries : "‹ all audiobooks"
             font.pixelSize: 15
             onClicked: ab.book = null
         }
@@ -196,10 +243,10 @@ Item {
                     onClicked: root.playList(ab.parts, 0)
                 }
                 LinkText {
-                    text: "look up cover and series again"
+                    text: "find cover"
                     font.pixelSize: 13
                     anchors.bottom: parent.bottom
-                    onClicked: artFinder.findBookInfo(true)
+                    onClicked: root.findBookCover(ab.book)
                 }
             }
         }
