@@ -9,6 +9,9 @@ Column {
     readonly property var tags: d.tags || ({})
     property string error: ""
     property bool numberParts: false
+    readonly property string shownSeries: dlg.tags.series || d.series || ""
+    readonly property string shownPart: dlg.tags.series ? (dlg.tags.seriesPart || "")
+                                       : (d.series && d.seriesIndex > 0 ? String(d.seriesIndex) : "")
     width: parent ? parent.width : 520
     spacing: 14
 
@@ -20,6 +23,9 @@ Column {
             var value = f.text.trim()
             if (value !== (dlg.tags[f.key] || "")) changes[f.key] = value
         }
+        // series: what the files say, else what the app shows now (from the folders or a lookup)
+        if (seriesField.text.trim() !== dlg.shownSeries) changes.series = seriesField.text.trim()
+        if (partField.text.trim() !== dlg.shownPart) changes.seriesPart = partField.text.trim()
         if (dlg.numberParts) changes.numberParts = true
         var err = library.editBook(dlg.d.key, changes)
         if (err !== "") {
@@ -69,6 +75,19 @@ Column {
         EditField {
             id: genreField; key: "genre"; label: "genre"; width: dlg.width - 134
             text: dlg.tags.genre || ""
+            onSubmitted: dlg.save()
+        }
+    }
+    Row {
+        spacing: 14
+        EditField {
+            id: seriesField; key: "series"; label: "series"; width: dlg.width - 134
+            text: dlg.shownSeries
+            onSubmitted: dlg.save()
+        }
+        EditField {
+            id: partField; key: "seriesPart"; label: "book #"; width: 120
+            text: dlg.shownPart
             onSubmitted: dlg.save()
         }
     }

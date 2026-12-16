@@ -1111,7 +1111,8 @@ Window {
         if (path !== "") artFinder.applyBookCoverFile(infoKey, library.urlFromPath(path))
     }
     function editBook(book) {
-        openDialog(bookEditDialog, { key: book.key, tags: library.bookTags(book.key) })
+        openDialog(bookEditDialog, { key: book.key, tags: library.bookTags(book.key),
+                                     series: book.series || "", seriesIndex: book.seriesIndex || 0 })
     }
     function findBookCover(book) {
         openDialog(bookCoverDialog, { infoKey: book.infoKey, title: book.title, author: book.author })

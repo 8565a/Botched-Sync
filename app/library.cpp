@@ -414,6 +414,33 @@ double leadingNumber(const QString &name)
     return m.hasMatch() ? m.captured(1).toDouble() : 0;
 }
 
+// The series a book's file is tagged with: SERIES / SERIES-PART (what Audiobookshelf and
+// Mp3tag use), else the movement tags Apple Books uses.
+bool taggedSeries(const QString &path, QString &series, double &index)
+{
+    const QByteArray native = QFile::encodeName(path);
+    TagLib::FileRef ref(native.constData(), false);
+    if (ref.isNull() || !ref.file())
+        return false;
+    const TagLib::PropertyMap p = ref.file()->properties();
+    auto get = [&p](const char *k) {
+        const auto it = p.find(TagLib::String(k));
+        return it == p.end() || it->second.isEmpty() ? QString() : QString::fromStdString(it->second.front().to8Bit(true)).trimmed();
+    };
+    series = get("SERIES");
+    QString n = get("SERIES-PART");
+    if (series.isEmpty()) {
+        series = get("MOVEMENTNAME");
+        n = get("MOVEMENTNUMBER");
+    }
+    if (series.isEmpty())
+        return false;
+    static const QRegularExpression num(QStringLiteral("\\d+(?:\\.\\d+)?"));
+    const QRegularExpressionMatch m = num.match(n);
+    index = m.hasMatch() ? m.captured(0).toDouble() : 0;
+    return true;
+}
+
 // "Book 3 - The Title" -> "The Title"
 QString withoutNumber(const QString &name)
 {
@@ -539,6 +566,18 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
             index = leadingNumber(rel.last());
         }
 
+        // Series tags in the file win over the folders.
+        bool seriesTagged = false;
+        {
+            QString ts;
+            double ti = 0;
+            if (taggedSeries(first.path, ts, ti)) {
+                series = ts;
+                index = ti;
+                seriesTagged = true;
+            }
+        }
+
         // Cover: an image in the book's folder, else one inside the first file.
         QString art;
         if (!isVirtual && !QFileInfo(dir).isFile())
@@ -555,6 +594,7 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
             items[i].bookAuthor = author;
             items[i].folderSeries = series;
             items[i].folderSeriesIndex = index;
+            items[i].seriesTagged = seriesTagged;
             items[i].thumb = art;
         }
     }
@@ -1347,6 +1387,10 @@ bool writeTags(const QString &path, const QVariantMap &changes)
         {QStringLiteral("trackNo"), QStringLiteral("TRACKNUMBER")},
         {QStringLiteral("disc"), QStringLiteral("DISCNUMBER")},
         {QStringLiteral("composer"), QStringLiteral("COMPOSER")},   // audiobooks: the narrator
+        {QStringLiteral("series"), QStringLiteral("SERIES")},
+        {QStringLiteral("seriesPart"), QStringLiteral("SERIES-PART")},
+        {QStringLiteral("movementName"), QStringLiteral("MOVEMENTNAME")},     // series, the Apple Books way
+        {QStringLiteral("movementNumber"), QStringLiteral("MOVEMENTNUMBER")},
     };
 
     const QByteArray native = QFile::encodeName(path);
@@ -3201,7 +3245,7 @@ QVariantMap Library::bookMap(const MediaItem &first, int parts, qint64 ms) const
     const QJsonObject info = m_bookInfo.value(infoKey).toObject();
     QString series = info.value(QStringLiteral("series")).toString();
     double index = info.value(QStringLiteral("seq")).toString().toDouble();
-    if (series.isEmpty()) {                 // nothing from Audible: use the folders
+    if (series.isEmpty() || first.seriesTagged) {   // the files' own series tags, else Audible, else the folders
         series = first.folderSeries;
         index = first.folderSeriesIndex;
     }
@@ -3435,6 +3479,8 @@ QVariantMap Library::bookTags(const QString &key) const
     out.insert(QStringLiteral("narrator"), get("COMPOSER"));
     out.insert(QStringLiteral("year"), get("DATE").left(4));
     out.insert(QStringLiteral("genre"), get("GENRE"));
+    out.insert(QStringLiteral("series"), get("SERIES").isEmpty() ? get("MOVEMENTNAME") : get("SERIES"));
+    out.insert(QStringLiteral("seriesPart"), get("SERIES").isEmpty() ? get("MOVEMENTNUMBER") : get("SERIES-PART"));
     out.insert(QStringLiteral("parts"), parts.size());
     return out;
 }
@@ -3460,6 +3506,20 @@ QString Library::editBook(const QString &key, const QVariantMap &changes)
         common.insert(QStringLiteral("year"), changes.value(QStringLiteral("year")));
     if (changes.contains(QStringLiteral("genre")))
         common.insert(QStringLiteral("genre"), changes.value(QStringLiteral("genre")));
+    if (changes.contains(QStringLiteral("series")) || changes.contains(QStringLiteral("seriesPart"))) {
+        // both are written together, in both kinds of tag, so every player sees the same thing
+        const QVariantMap now = bookTags(key);
+        const QString series = changes.value(QStringLiteral("series"), now.value(QStringLiteral("series"))).toString().trimmed();
+        QString part = changes.value(QStringLiteral("seriesPart"), now.value(QStringLiteral("seriesPart"))).toString().trimmed();
+        if (series.isEmpty())
+            part.clear();
+        bool whole = false;
+        part.toInt(&whole);
+        common.insert(QStringLiteral("series"), series);
+        common.insert(QStringLiteral("seriesPart"), part);
+        common.insert(QStringLiteral("movementName"), series);
+        common.insert(QStringLiteral("movementNumber"), whole ? part : QString());   // whole numbers only there
+    }
     const bool number = changes.value(QStringLiteral("numberParts")).toBool() && parts.size() > 1;
     if (common.isEmpty() && !number)
         return QString();

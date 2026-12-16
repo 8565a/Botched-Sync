@@ -38,6 +38,7 @@ struct MediaItem {
     QString bookDir;       // the book's folder (CD1/Disc 2 folders count as the book above them)
     QString bookTitle, bookAuthor, folderSeries;   // worked out per book after the scan
     double folderSeriesIndex = 0;
+    bool seriesTagged = false;   // the series came from the files' own tags (wins over a lookup)
     QString fileTitle;     // title from the file itself, before any lookup
     QString thumb;         // frame grab (url)
 };
