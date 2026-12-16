@@ -3276,6 +3276,8 @@ QVariantList Library::bookParts(const QString &key) const
         v.insert(QStringLiteral("path"), m->path);
         v.insert(QStringLiteral("url"), urlFor(m->path));
         v.insert(QStringLiteral("art"), m->thumb);
+        v.insert(QStringLiteral("infoKey"), bookInfoKey(m->bookAuthor, m->bookTitle));
+        v.insert(QStringLiteral("partKey"), partKeyFor(m->path));
         out.append(v);
     }
     return out;
@@ -3469,4 +3471,113 @@ QString Library::editBook(const QString &key, const QVariantMap &changes)
     if (failed.isEmpty())
         return QString();
     return QStringLiteral("couldn't save changes to: ") + failed.join(QStringLiteral(", "));
+}
+
+// ---- where you are in each book, shared with your phone ----
+
+namespace {
+QString bookPositionsPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/book-positions.json");
+}
+}
+
+void Library::loadBookPositions() const
+{
+    if (m_bookPosLoaded)
+        return;
+    m_bookPosLoaded = true;
+    QFile f(bookPositionsPath());
+    if (f.open(QIODevice::ReadOnly))
+        m_bookPos = QJsonDocument::fromJson(f.readAll()).object();
+}
+
+QJsonObject Library::bookPositions() const
+{
+    loadBookPositions();
+    return m_bookPos;
+}
+
+QVariantMap Library::bookPosition(const QString &infoKey) const
+{
+    loadBookPositions();
+    const QJsonArray a = m_bookPos.value(infoKey).toArray();
+    if (a.isEmpty())
+        return {};
+    return {{QStringLiteral("part"), a.at(0).toInt()}, {QStringLiteral("ms"), a.at(1).toDouble()}};
+}
+
+void Library::saveBookPosition(const QString &infoKey, int part, double ms)
+{
+    if (infoKey.isEmpty() || part < 1)
+        return;
+    loadBookPositions();
+    const QJsonArray old = m_bookPos.value(infoKey).toArray();
+    if (!old.isEmpty() && old.at(0).toInt() == part && qAbs(old.at(1).toDouble() - ms) < 2000)
+        return;
+    const qint64 at = QDateTime::currentMSecsSinceEpoch();
+    m_bookPos.insert(infoKey, QJsonArray{part, ms, double(at)});
+    QSaveFile f(bookPositionsPath());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(m_bookPos).toJson(QJsonDocument::Compact));
+        f.commit();
+    }
+    emit bookPositionSaved(infoKey, part, ms, at);
+}
+
+void Library::setBookPositionFrom(const QString &infoKey, int part, double ms, qint64 at)
+{
+    if (infoKey.isEmpty() || part < 1)
+        return;
+    loadBookPositions();
+    if (qint64(m_bookPos.value(infoKey).toArray().at(2).toDouble()) >= at)
+        return;   // ours is newer
+    m_bookPos.insert(infoKey, QJsonArray{part, ms, double(at)});
+    QSaveFile f(bookPositionsPath());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(m_bookPos).toJson(QJsonDocument::Compact));
+        f.commit();
+    }
+}
+
+QString Library::partKeyFor(const QString &path)
+{
+    return QStringLiteral("bk") + QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex().left(18));
+}
+
+QString Library::partPath(const QString &partKey) const
+{
+    for (const MediaItem &m : m_audiobooks)
+        if (partKeyFor(m.path) == partKey)
+            return m.path;
+    return QString();
+}
+
+QVariantList Library::booksForPhone() const
+{
+    QVariantList out;
+    for (const QVariant &v : audiobooks()) {
+        QVariantMap b = v.toMap();
+        QVariantList parts;
+        for (const QVariant &pv : bookParts(b.value(QStringLiteral("key")).toString())) {
+            const QVariantMap p = pv.toMap();
+            const QString path = p.value(QStringLiteral("path")).toString();
+            QVariantMap o;
+            o.insert(QStringLiteral("k"), p.value(QStringLiteral("partKey")));
+            o.insert(QStringLiteral("title"), p.value(QStringLiteral("title")));
+            o.insert(QStringLiteral("ms"), p.value(QStringLiteral("ms")));
+            o.insert(QStringLiteral("size"), double(QFileInfo(path).size()));
+            o.insert(QStringLiteral("ext"), QFileInfo(path).suffix().toLower());
+            parts.append(o);
+        }
+        QVariantMap o;
+        o.insert(QStringLiteral("id"), b.value(QStringLiteral("infoKey")));
+        o.insert(QStringLiteral("title"), b.value(QStringLiteral("title")));
+        o.insert(QStringLiteral("author"), b.value(QStringLiteral("author")));
+        o.insert(QStringLiteral("series"), b.value(QStringLiteral("series")));
+        o.insert(QStringLiteral("seriesIndex"), b.value(QStringLiteral("seriesIndex")));
+        o.insert(QStringLiteral("parts"), parts);
+        out.append(o);
+    }
+    return out;
 }

@@ -144,7 +144,7 @@ object Repo {
                         all.add(song)
                     }
                 }
-                all.addAll(s.values)
+                all.addAll(s.values.filter { !it.key.startsWith("bk") })   // saved book parts belong to books
                 MusicLibrary.build(all, sources)
             }
             .stateIn(scope, SharingStarted.Eagerly, MusicLibrary())
@@ -169,7 +169,7 @@ object Repo {
 
     fun setOwner(id: String) {
         prefs.edit().putString("owner", id).apply()
-        main.post { Pods.connected() }
+        main.post { Pods.connected(); Books.connected() }
     }
 
     fun pairFrom(text: String): Boolean {
@@ -304,7 +304,7 @@ object Repo {
                 }
                 updateStatus()
                 sendProfile("*")
-                main.post { Pods.connected() }
+                main.post { Pods.connected(); Books.connected() }
                 return
             }
             "join" -> {
@@ -316,7 +316,7 @@ object Repo {
                 }
                 updateStatus()
                 sendProfile(id)
-                main.post { Pods.peerOnline(id) }
+                main.post { Pods.peerOnline(id); Books.peerOnline(id) }
                 return
             }
             "leave" -> {
@@ -343,6 +343,10 @@ object Repo {
         }
         if (t.startsWith("pod-")) {
             main.post { Pods.onMessage(m) }
+            return
+        }
+        if (t.startsWith("book-")) {
+            main.post { Books.onMessage(m) }
             return
         }
         when (t) {
@@ -476,8 +480,21 @@ object Repo {
         }
     }
 
-    private fun onlineHolders(key: String): List<String> =
-        holders[key]?.filter { id -> peers.value[id]?.let { it.online && !it.phone } == true } ?: emptyList()
+    private fun onlineHolders(key: String): List<String> {
+        extraSongs[key]?.let { (_, peer) -> return if (peers.value[peer]?.online == true) listOf(peer) else emptyList() }
+        return holders[key]?.filter { id -> peers.value[id]?.let { it.online && !it.phone } == true } ?: emptyList()
+    }
+
+    // Files that aren't songs in anyone's library but can be fetched the same way: your
+    // computer's audiobook parts (Books.kt). Key -> (what it is, who has it).
+    private val extraSongs = HashMap<String, Pair<Song, String>>()
+
+    fun setExtraSongs(peer: String, songs: List<Song>) {
+        synchronized(lock) {
+            extraSongs.clear()
+            if (peer.isNotEmpty()) songs.forEach { extraSongs[it.key] = it to peer }
+        }
+    }
 
     fun isLocal(key: String) = saved.value.containsKey(key) || key in cached.value
 
@@ -487,7 +504,7 @@ object Repo {
         return who.firstOrNull { it !in active } ?: who.firstOrNull()
     }
 
-    fun songFor(key: String): Song? = saved.value[key] ?: songIndex[key]
+    fun songFor(key: String): Song? = saved.value[key] ?: songIndex[key] ?: extraSongs[key]?.first
 
     /** Someone online has it, so it can be streamed the usual way. */
     fun canStream(key: String): Boolean = synchronized(lock) { songIndex.containsKey(key) && onlineHolders(key).isNotEmpty() }

@@ -16,6 +16,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <functional>
 #include <QPointer>
 #include <QQueue>
 #include <QSet>
@@ -101,6 +102,9 @@ public:
     QString myId() const { return m_myId; }
     QString nameOf(const QString &id) const { return m_friends.value(id).name; }
     bool isPhone(const QString &id) const { return m_friends.value(id).phone; }
+    // Files other than songs a peer may fetch with "want" (your phone's audiobooks):
+    // given who asks and the key, the file's path, or "" when they may not have it.
+    void setExtraFiles(std::function<QString(const QString &peer, const QString &key)> lookup) { m_extraFiles = std::move(lookup); }
     bool isOnline(const QString &id) const { return m_friends.value(id).online; }
     // Phones in the group that are online right now (their ids).
     QStringList onlinePhones() const;
@@ -117,6 +121,7 @@ signals:
     void partyMessage(const QJsonObject &message);   // "party-…" messages
     void watchMessage(const QJsonObject &message);   // "watch-…" messages (watchparty.cpp)
     void podMessage(const QJsonObject &message);     // "pod-…" messages from your phone (phonepodcasts.cpp)
+    void bookMessage(const QJsonObject &message);    // "book-…" messages from your phone (phonebooks.cpp)
     void peerLeft(const QString &id);
     void settingsChanged();
     void stateChanged();
@@ -205,6 +210,7 @@ private:
     QQueue<Upload> m_uploads;
     // Phones can't play some formats (WMA, AIFF, APE...): those are converted to AAC first.
     void sendToPhone(const QString &peer, const QString &key, const QString &path);
+    std::function<QString(const QString &, const QString &)> m_extraFiles;
     QHash<QString, QStringList> m_converting;   // song key -> phones waiting for its converted copy
     Upload m_up;
     QFile m_upFile;

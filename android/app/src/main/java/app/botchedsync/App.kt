@@ -11,6 +11,7 @@ class App : Application() {
         Repo.init(this)
         ZuneUsb.init(this)   // testing builds only: a Zune on the USB port
         Pods.init(this)
+        Books.init(this)
         Updater.init(this)
     }
 }

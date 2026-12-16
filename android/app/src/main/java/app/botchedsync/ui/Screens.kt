@@ -72,6 +72,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import app.botchedsync.Album
 import app.botchedsync.MusicLibrary
 import app.botchedsync.Party
+import app.botchedsync.Books
 import app.botchedsync.Pods
 import app.botchedsync.Peer
 import app.botchedsync.PlayerConn
@@ -91,6 +92,8 @@ sealed class Screen {
     data class PodShowPage(val feed: String) : Screen()
     data class PodEpisodePage(val guid: String) : Screen()
     data object PodSearch : Screen()
+    data class BookPage(val id: String) : Screen()
+    data class BookSeriesPage(val series: String) : Screen()
 }
 
 /** Whether a song can be played right now, and how it's doing. */
@@ -141,12 +144,16 @@ fun BotchedApp(player: PlayerConn) {
                     is Screen.ArtistPage -> ArtistScreen(s.name, s.albums, open)
                     is Screen.PersonPage -> PersonScreen(s.id, open)
                     Screen.NowPlaying ->
-                        if (player.currentKey?.startsWith("pod:") == true) PodNowPlaying(player, open) else NowPlayingScreen(player)
+                        if (player.currentKey?.startsWith("pod:") == true) PodNowPlaying(player, open)
+                        else if (Books.partInfo(player.currentKey) != null) BookNowPlaying(player, open)
+                        else NowPlayingScreen(player)
                     Screen.Settings -> SettingsScreen()
                     Screen.Zune -> ZuneScreen()
                     is Screen.PodShowPage -> PodShowScreen(s.feed, open) { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                     is Screen.PodEpisodePage -> PodEpisodeScreen(s.guid, player, open)
                     Screen.PodSearch -> PodSearchScreen(open)
+                    is Screen.BookPage -> BookScreen(s.id, player)
+                    is Screen.BookSeriesPage -> BookSeriesScreen(s.series, open)
                 }
             }
             if (player.currentKey != null && stack.lastOrNull() != Screen.NowPlaying)
@@ -211,7 +218,7 @@ fun Home(player: PlayerConn, open: (Screen) -> Unit) {
     val lib by Repo.library.collectAsState()
     val status by Repo.status.collectAsState()
     val online by Repo.online.collectAsState()
-    val pages = listOf("music", "podcasts", "people", "saved")
+    val pages = listOf("music", "podcasts", "books", "people", "saved")
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
@@ -243,7 +250,8 @@ fun Home(player: PlayerConn, open: (Screen) -> Unit) {
             when (page) {
                 0 -> MusicPivot(lib, player, open)
                 1 -> PodcastsPivot(open)
-                2 -> PeoplePivot(open)
+                2 -> BooksPivot(open)
+                3 -> PeoplePivot(open)
                 else -> SavedPivot(lib, open)
             }
         }
@@ -366,7 +374,7 @@ fun PeoplePivot(open: (Screen) -> Unit) {
 fun SavedPivot(lib: MusicLibrary, open: (Screen) -> Unit) {
     val saved by Repo.saved.collectAsState()
     val a = avail(lib)
-    val albums = remember(saved) { MusicLibrary.build(saved.values, emptyMap()).albums }
+    val albums = remember(saved) { MusicLibrary.build(saved.values.filter { !it.key.startsWith("bk") }, emptyMap()).albums }
     if (albums.isEmpty()) {
         Empty("Nothing saved yet. Open an album and tap save to keep it on your phone for when there's no signal.")
         return
@@ -472,7 +480,10 @@ fun MiniPlayer(player: PlayerConn, onOpen: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (player.currentKey?.startsWith("pod:") == true) {
+        val bookPart = Books.partInfo(player.currentKey)
+        if (bookPart != null) {
+            BookCover(bookPart.first, Modifier.size(44.dp), px = 132)
+        } else if (player.currentKey?.startsWith("pod:") == true) {
             val shows by Pods.shows.collectAsState()
             val img = shows.firstNotNullOfOrNull { s -> s.episodes.firstOrNull { it.mediaId == player.currentKey } }?.image ?: ""
             NetImage(img, Modifier.size(44.dp), px = 132, fallback = player.title)

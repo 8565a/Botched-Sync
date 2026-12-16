@@ -142,7 +142,7 @@ object Party {
     /** What the host is playing: key, title, artist, album. Never blank while a song is on. */
     private fun nowPlaying(): List<String> {
         val item = player?.currentMediaItem ?: return listOf("", "", "", "")
-        if (item.mediaId.startsWith("pod:")) return listOf("", "", "", "")   // podcasts aren't shared in a party
+        if (item.mediaId.startsWith("pod:") || item.mediaId.startsWith("bk")) return listOf("", "", "", "")   // podcasts and books aren't shared in a party
         val key = item.mediaId   // every MediaItem's id is the song key (artist + album + title)
         val m = item.mediaMetadata
         val s = Repo.songFor(key)

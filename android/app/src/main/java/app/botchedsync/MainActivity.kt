@@ -114,6 +114,30 @@ class PlayerConn {
         c.play()
     }
 
+    /** An audiobook: its parts in order, from where you are in it (here or on your computer). */
+    fun playBook(book: Book, fromPart: Int = 0, fromMs: Long = -1) {
+        val c = controller ?: return
+        if (book.parts.isEmpty()) return
+        val spot = Books.spots.value[book.id]
+        val part = (if (fromPart > 0) fromPart else spot?.part ?: 1).coerceIn(1, book.parts.size)
+        val ms = if (fromMs >= 0) fromMs else if (spot != null && spot.part == part) spot.ms else 0L
+        book.parts.forEach { songsById[it.key] = it }
+        queue = book.parts
+        c.shuffleModeEnabled = false
+        val cover = Books.coverFile(book.id)
+        c.setMediaItems(book.parts.map { s ->
+            val meta = MediaMetadata.Builder().setTitle(s.title).setArtist(book.author).setAlbumTitle(book.title)
+                .setTrackNumber(s.track).setIsPlayable(true).setIsBrowsable(false)
+            if (cover.exists()) meta.setArtworkUri(Uri.fromFile(cover))
+            MediaItem.Builder().setMediaId(s.key).setUri(songUri(s.key))
+                .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(songUri(s.key)).build())
+                .setMediaMetadata(meta.build()).build()
+        }, part - 1, ms)
+        c.setPlaybackSpeed(speed)
+        c.prepare()
+        c.play()
+    }
+
     fun setPlaybackSpeed(s: Float) {
         speed = s
         controller?.setPlaybackSpeed(s)

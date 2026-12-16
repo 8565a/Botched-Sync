@@ -119,6 +119,7 @@ class PlaybackService : MediaSessionService() {
             }
             // podcasts: keep the spot, mark played near the end, count listening for sats streaming
             Pods.tick(player.currentMediaItem?.mediaId, player.currentPosition, player.duration, player.isPlaying)
+            Books.tick(player.currentMediaItem?.mediaId, player.currentPosition, player.isPlaying)
             handler.postDelayed(this, 3000)
         }
     }

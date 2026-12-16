@@ -539,6 +539,10 @@ void FriendSync::onText(const QString &text)
         emit podMessage(m);
         return;
     }
+    if (t.startsWith(QLatin1String("book-"))) {    // your phone's audiobooks: handled in phonebooks.cpp
+        emit bookMessage(m);
+        return;
+    }
     if (t.startsWith(QLatin1String("watch-"))) {   // watch party: handled in watchparty.cpp
         emit watchMessage(m);
         return;
@@ -825,7 +829,9 @@ void FriendSync::onText(const QString &text)
     }
     if (t == QLatin1String("want")) {
         const QString key = m.value(QStringLiteral("k")).toString();
-        const QString path = m_localByKey.value(key);
+        QString path = m_localByKey.value(key);
+        if (path.isEmpty() && m_extraFiles)
+            path = m_extraFiles(from, key);
         if (path.isEmpty() || !QFileInfo::exists(path)) {
             QJsonObject no;
             no.insert(QStringLiteral("t"), QStringLiteral("nope"));
@@ -1116,7 +1122,7 @@ void FriendSync::sendToPhone(const QString &peer, const QString &key, const QStr
     static const QStringList playable = {
         QStringLiteral("mp3"), QStringLiteral("m4a"), QStringLiteral("mp4"), QStringLiteral("aac"),
         QStringLiteral("flac"), QStringLiteral("ogg"), QStringLiteral("oga"), QStringLiteral("opus"),
-        QStringLiteral("wav")};
+        QStringLiteral("wav"), QStringLiteral("m4b")};
     auto queueUpload = [this](const QString &p, const QString &k, const QString &file) {
         m_uploads.enqueue({p, k, file});
         if (!m_upFile.isOpen())

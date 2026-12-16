@@ -154,6 +154,17 @@ public:
     // Clean up an audiobook's tags in its files: { title, author, narrator, year, genre,
     // numberParts (bool: track numbers 1..n in the order shown) }. Returns "" or what failed.
     Q_INVOKABLE QVariantMap bookTags(const QString &key) const;
+
+    // Where you are in each book (part number from 1, and the spot in it), shared with your
+    // phone (phonebooks.cpp). Each spot carries when it was set; the newest one wins.
+    Q_INVOKABLE QVariantMap bookPosition(const QString &infoKey) const;   // { part, ms } or empty
+    Q_INVOKABLE void saveBookPosition(const QString &infoKey, int part, double ms);
+    void setBookPositionFrom(const QString &infoKey, int part, double ms, qint64 at);   // from the phone
+    QJsonObject bookPositions() const;       // infoKey -> [part, ms, at]
+    // Every book with its parts, for your phone; a part's key fetches its file (partPath).
+    QVariantList booksForPhone() const;
+    QString partPath(const QString &partKey) const;
+    static QString partKeyFor(const QString &path);
     Q_INVOKABLE QString editBook(const QString &key, const QVariantMap &changes);
     Q_INVOKABLE QVariantList audiobookSeries() const;                       // [{ name, author, count, art }]
     Q_INVOKABLE QVariantList booksInSeries(const QString &series) const;    // in series order
@@ -317,6 +328,7 @@ public:
     Q_INVOKABLE bool deletePlaylist(const QString &name);
 
 signals:
+    void bookPositionSaved(const QString &infoKey, int part, double ms, qint64 at);
     void changed();
     void zuneAccessResult(bool ok, const QString &message);
     void playlistsChanged();
@@ -377,6 +389,9 @@ private:
     QHash<QString, int> m_indexByPath;   // path -> m_tracks index
     QHash<QString, int> m_ratings;       // path -> 8 / 3
     QJsonObject m_bookInfo;              // infoKey -> { series, seq, asin, source, at }
+    mutable QJsonObject m_bookPos;       // infoKey -> [part, ms, at]
+    mutable bool m_bookPosLoaded = false;
+    void loadBookPositions() const;
     QJsonObject m_videoNames;            // "tv:<key>" / "movie:<key>" -> { name, eps, at }
     QHash<QString, QString> m_posterAlias;   // "tv:<official name>" -> folder name (old posters)
     int m_revision = 0;

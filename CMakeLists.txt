@@ -99,6 +99,7 @@ qt_add_executable(zunesync
     app/zunerestore.h app/zunerestore.c
     app/podcasts.h app/podcasts.cpp
     app/phonepodcasts.h app/phonepodcasts.cpp
+    app/phonebooks.h app/phonebooks.cpp
     app/player.h app/player.cpp
     app/artfinder.h app/artfinder.cpp
     app/analyzer.h app/analyzer.cpp

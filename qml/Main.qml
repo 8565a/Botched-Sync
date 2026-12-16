@@ -295,6 +295,38 @@ Window {
         videoView.open(item)
         return true
     }
+    // Audiobooks start where you are in them (here or on your phone): the part, then the spot.
+    // The place is kept every 10 seconds so the phone can carry on from it (phonebooks.cpp).
+    property string bookSeekPath: ""
+    property real bookSeekMs: 0
+    property real bookLastSave: 0
+    function timeText(ms) {
+        const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60
+        return (h > 0 ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (sec < 10 ? "0" : "") + sec
+    }
+    function playBook(b) {
+        const parts = library.bookParts(b.key)
+        if (parts.length === 0) return
+        const spot = library.bookPosition(parts[0].infoKey)
+        var i = spot.part > 0 ? Math.min(spot.part, parts.length) - 1 : 0
+        bookSeekPath = spot.ms > 5000 ? parts[i].path : ""
+        bookSeekMs = spot.ms || 0
+        playList(parts, i)
+    }
+    function bookSpotTick() {
+        const np = nowPlaying
+        if (!isBook(np) || !np.infoKey) return
+        if (bookSeekPath !== "" && np.path === bookSeekPath) {
+            bookSeekPath = ""
+            if (player.position < 3000) player.setPosition(bookSeekMs)
+            bookLastSave = Date.now()
+            return
+        }
+        if (Date.now() - bookLastSave > 10000 && player.position > 0) {
+            bookLastSave = Date.now()
+            library.saveBookPosition(np.infoKey, np.partNo || 1, player.position)
+        }
+    }
     // Podcast episodes start where you stopped (here or on your phone), and the spot is
     // kept every 10 seconds so the phone can carry on from it (phonepodcasts.cpp).
     property string podResumeFor: ""
@@ -1308,7 +1340,7 @@ Window {
     Connections {
         target: player
         function onEndOfMedia() { root.countPlay(); root.next() }
-        function onPositionChanged() { if (!root.playCounted) root.countPlay(); root.bookTick(); root.podcastTick() }
+        function onPositionChanged() { if (!root.playCounted) root.countPlay(); root.bookTick(); root.podcastTick(); root.bookSpotTick() }
         function onFailed(message) {
             if (root.nowPlaying)
                 root.showMessage("couldn't play \"" + root.nowPlaying.title + "\"", message)

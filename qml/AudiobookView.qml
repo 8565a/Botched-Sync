@@ -69,7 +69,7 @@ Item {
     }
     function bookMenu(b) {
         return [
-            { text: "Play", action: function() { root.playList(library.bookParts(b.key), 0) } },
+            { text: "Play", action: function() { root.playBook(b) } },
             { text: "Open", action: function() { ab.book = b } },
             { text: "Send to Zune", action: function() { root.sendAudiobookToZune(library.bookParts(b.key), b.art) } },
             { text: "Edit book info...", action: function() { root.editBook(b) } },
@@ -238,10 +238,12 @@ Item {
                 spacing: 22
                 topPadding: 6
                 LinkText {
-                    text: "play"
+                    // where you are in it, here or on your phone
+                    readonly property var spot: ab.rev >= 0 && ab.parts.length > 0 ? library.bookPosition(ab.parts[0].infoKey) : ({})
+                    text: spot.ms > 5000 ? "resume" + (ab.parts.length > 1 ? " part " + spot.part : "") + " at " + root.timeText(spot.ms) : "play"
                     color: theme.accent
                     font.pixelSize: 17
-                    onClicked: root.playList(ab.parts, 0)
+                    onClicked: root.playBook(ab.book)
                 }
                 LinkText {
                     text: "edit info"

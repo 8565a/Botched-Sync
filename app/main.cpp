@@ -7,6 +7,7 @@
 #include "jellyfin.h"
 #include "library.h"
 #include "player.h"
+#include "phonebooks.h"
 #include "phonepodcasts.h"
 #include "podcasts.h"
 #include "friendsync.h"
@@ -181,6 +182,7 @@ int main(int argc, char *argv[])
     ListenParty party(&friendSync, &player);   // listening together
     WatchParty watchParty(&friendSync, &jellyfin);   // watching together (Jellyfin)
     PhonePodcasts phonePodcasts(&friendSync, &podcasts, &wallet);   // your phone's podcasts tab
+    PhoneBooks phoneBooks(&friendSync, &library);                   // your phone's books tab
     Background background(startHidden);        // tray icon, keeps running when the window is closed
     background.listen();
     ZunePrep zunePrep(&library);               // audiobooks made Zune-ready ahead of time
