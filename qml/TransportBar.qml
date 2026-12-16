@@ -5,9 +5,12 @@ Item {
     id: transport
     height: 70
 
+    // an hour or longer (books, long episodes): hours, then minutes, then seconds
     function fmt(ms) {
         var s = Math.floor((ms || 0) / 1000)
-        return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2)
+        const sec = ("0" + (s % 60)).slice(-2)
+        if (player.duration < 3600000) return Math.floor(s / 60) + ":" + sec
+        return Math.floor(s / 3600) + ":" + ("0" + Math.floor(s / 60) % 60).slice(-2) + ":" + sec
     }
 
     Row {
