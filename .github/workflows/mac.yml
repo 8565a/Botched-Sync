@@ -71,6 +71,11 @@ jobs:
           # the .zip is what copies of the app update from; its label is the commit it was built from
           for f in dist/*.zip; do gh release upload "$TAG" "$f#$GITHUB_SHA" --clobber; done
           for f in dist/*.dmg; do gh release upload "$TAG" "$f" --clobber; done
+          # Point the release (and its "Source code" downloads) at the commit this was built from.
+          case "$TAG" in *-latest)
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$TAG" --target "$GITHUB_SHA" >/dev/null ;;
+          esac
           # keep only this build's files for this chip (version names change)
           ARCH="$(uname -m)"
           for old in $(gh release view "$TAG" --json assets -q '.assets[].name'); do

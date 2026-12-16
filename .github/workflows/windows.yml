@@ -104,6 +104,11 @@ jobs:
           fi
           # its label is the commit it was built from, which installed copies compare against their own
           for f in dist/BotchedSync-Setup-*.exe; do gh release upload "$TAG" "$f#$GITHUB_SHA" --clobber; done
+          # Point the release (and its "Source code" downloads) at the commit this was built from.
+          case "$TAG" in *-latest)
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$TAG" --target "$GITHUB_SHA" >/dev/null ;;
+          esac
           # keep only this build's installer (version names change)
           for old in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
             [ -e "dist/$old" ] || gh release delete-asset "$TAG" "$old" --yes
