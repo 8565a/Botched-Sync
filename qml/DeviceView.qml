@@ -110,7 +110,7 @@ Item {
             width: parent.width
             wrapMode: Text.WordWrap
             visible: dv.info.recovery === true
-            text: "your zune is in recovery mode. restore its firmware to get it going again."
+            text: "your zune is in recovery mode. restore its firmware in settings > restore and firmware to get it going again."
             color: theme.accent
             font.pixelSize: 14
         }
@@ -183,14 +183,6 @@ Item {
             color: theme.dim
             font.pixelSize: 15
             onClicked: root.confirmDeleteAllMusicFromZune()
-        }
-        LinkText {
-            visible: !device.busy && ((dv.info.firmwareModel || "") !== "" || dv.info.recovery === true)
-            text: dv.info.recovery === true ? "restore firmware..." : "restore firmware"
-                  + (dv.info.firmware ? " (now " + dv.info.firmware + ")" : "") + "..."
-            color: dv.info.recovery === true ? theme.accent : theme.dim
-            font.pixelSize: 14
-            onClicked: root.openRestore()
         }
         Text {
             width: parent.width
