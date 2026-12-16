@@ -433,7 +433,7 @@ QString bookInfoKey(const QString &author, const QString &title)
 //   Author/Book/part.mp3            Author/Series/Book 2 - Title/part.mp3
 //   Author/Book/CD1/part.mp3        Book/part.m4b
 //   Author/Book/chapter 01.m4b ...   a folder is one book, whatever its files are
-//   Book.m4b loose in the folder      a book of its own (loose files sharing an album tag are one book)
+//   Book.m4b, Author/Book.m4b        a file lying loose (next to other books) is a book of its own
 //   Author/*.m4b of different books   split by album tag when they're tagged as different books
 void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString &artDir)
 {
@@ -451,10 +451,21 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
     // a folder holding several books (by album tag) gets a key per book: folder + 0x1F + album.
     QHash<QString, QVector<int>> byDir;
     QSet<QString> virtualBooks;   // keys that aren't a real folder or file
+    QSet<QString> ownTitle;       // loose files whose album tag others share too: titled by the file
+    // Folders with books in folders below them (the audiobooks folder, an author's folder):
+    // files lying loose in those are books of their own, not parts of one.
+    QSet<QString> holdsBooks{rootClean};
+    for (auto f = folders.constBegin(); f != folders.constEnd(); ++f) {
+        QString up = QDir::cleanPath(f.key());
+        while (up.size() > rootClean.size() && up.startsWith(rootClean)) {
+            up = QFileInfo(up).absolutePath();
+            holdsBooks.insert(QDir::cleanPath(up));
+        }
+    }
     for (auto f = folders.constBegin(); f != folders.constEnd(); ++f) {
         const QString &dir = f.key();
         const QVector<int> &idx = f.value();
-        const bool atRoot = QDir::cleanPath(dir) == rootClean;
+        const bool atRoot = holdsBooks.contains(QDir::cleanPath(dir));
         // How many different albums the parts in this folder carry (untagged ones aside).
         QSet<QString> albums;
         bool allTagged = true;
@@ -467,12 +478,14 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
         for (int i : idx) {
             QString key = dir;
             const QString al = items[i].album.trimmed();
-            const bool tagged = !al.isEmpty() && al.compare(QLatin1String("Unknown Album"), Qt::CaseInsensitive) != 0;
             if (atRoot) {
-                // Loose files: ones sharing an album tag are one book (chapters as separate
-                // files); anything else is a book of its own.
-                key = tagged ? dir + QChar(0x1F) + al : items[i].path;
-                if (tagged) virtualBooks.insert(key);
+                key = items[i].path;   // a loose file is a book of its own (chapters go in a folder)
+                if (idx.size() > 1 && albums.contains(al.toLower())) {
+                    int same = 0;
+                    for (int j : idx)
+                        if (items[j].album.trimmed().compare(al, Qt::CaseInsensitive) == 0) ++same;
+                    if (same > 1) ownTitle.insert(key);   // the tag names a series or the like, not this book
+                }
             } else if (severalBooks) {
                 key = dir + QChar(0x1F) + al;   // separate books in one folder, told apart by their tags
                 virtualBooks.insert(key);
@@ -480,17 +493,6 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
             // otherwise: a folder is one book, however many files (or .m4b chapters) it holds
             items[i].bookDir = key;
             byDir[key].append(i);
-        }
-    }
-    // A tag group of one loose file is simply that file.
-    for (const QString &k : QStringList(virtualBooks.values())) {
-        const QVector<int> idx = byDir.value(k);
-        if (idx.size() == 1 && QDir::cleanPath(k.section(QChar(0x1F), 0, 0)) == rootClean) {
-            const QString path = items[idx.first()].path;
-            byDir.remove(k);
-            virtualBooks.remove(k);
-            items[idx.first()].bookDir = path;
-            byDir[path] = idx;
         }
     }
     QHash<QString, QString> artByDir, embeddedFound;
@@ -519,7 +521,10 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
                 if (x.value() > n) { n = x.value(); b = x.key(); }
             return b;
         };
-        QString title = best(albums);
+        QString title = ownTitle.contains(dir) ? QString() : best(albums);
+        if (ownTitle.contains(dir) && first.title != QFileInfo(dir).completeBaseName()
+            && first.title.compare(first.album, Qt::CaseInsensitive) != 0)
+            title = first.title;   // the file's own title tag
         if (title.isEmpty() || title.compare(QLatin1String("Unknown Album"), Qt::CaseInsensitive) == 0)
             title = withoutNumber(folderName);
         QString author = best(authors);
