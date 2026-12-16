@@ -432,8 +432,9 @@ QString bookInfoKey(const QString &author, const QString &title)
 // Work out each audiobook's book folder, title, author and folder-based series.
 //   Author/Book/part.mp3            Author/Series/Book 2 - Title/part.mp3
 //   Author/Book/CD1/part.mp3        Book/part.m4b
-//   Book.m4b, Author/Book.m4b, Author/Series/2 - Book.m4b   (each .m4b is a book of its own)
-//   Author/part.mp3 of several books in one folder           (split by album tag)
+//   Author/Book/chapter 01.m4b ...   a folder is one book, whatever its files are
+//   Book.m4b loose in the folder      a book of its own (loose files sharing an album tag are one book)
+//   Author/*.m4b of different books   split by album tag when they're tagged as different books
 void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString &artDir)
 {
     static const QRegularExpression disc(QStringLiteral("^(cd|disc|disk|part)\\s*\\d+$"), QRegularExpression::CaseInsensitiveOption);
@@ -466,28 +467,30 @@ void sortOutBooks(const QString &root, QVector<MediaItem> &items, const QString 
         for (int i : idx) {
             QString key = dir;
             const QString al = items[i].album.trimmed();
-            if (atRoot || items[i].path.endsWith(QLatin1String(".m4b"), Qt::CaseInsensitive)) {
-                // A file right in the audiobooks folder, and any .m4b (a whole book in one file), is its own book...
-                key = items[i].path;
-                // ...unless it's one of several .m4b parts of the same book in this folder.
-                if (!atRoot && !al.isEmpty() && albums.size() == 1 && allTagged && idx.size() > 1) {
-                    bool allM4b = true;
-                    for (int j : idx)
-                        if (!items[j].path.endsWith(QLatin1String(".m4b"), Qt::CaseInsensitive)) allM4b = false;
-                    if (allM4b && QSet<QString>{al.toLower()} == albums && idx.size() <= 8) {
-                        // one album tag across a handful of .m4b files: parts of one book
-                        bool sameAuthor = true;
-                        for (int j : idx)
-                            if (items[j].author != items[idx.first()].author) sameAuthor = false;
-                        if (sameAuthor) key = dir;
-                    }
-                }
+            const bool tagged = !al.isEmpty() && al.compare(QLatin1String("Unknown Album"), Qt::CaseInsensitive) != 0;
+            if (atRoot) {
+                // Loose files: ones sharing an album tag are one book (chapters as separate
+                // files); anything else is a book of its own.
+                key = tagged ? dir + QChar(0x1F) + al : items[i].path;
+                if (tagged) virtualBooks.insert(key);
             } else if (severalBooks) {
-                key = dir + QChar(0x1F) + al;   // parts of different books in one folder
+                key = dir + QChar(0x1F) + al;   // separate books in one folder, told apart by their tags
                 virtualBooks.insert(key);
             }
+            // otherwise: a folder is one book, however many files (or .m4b chapters) it holds
             items[i].bookDir = key;
             byDir[key].append(i);
+        }
+    }
+    // A tag group of one loose file is simply that file.
+    for (const QString &k : QStringList(virtualBooks.values())) {
+        const QVector<int> idx = byDir.value(k);
+        if (idx.size() == 1 && QDir::cleanPath(k.section(QChar(0x1F), 0, 0)) == rootClean) {
+            const QString path = items[idx.first()].path;
+            byDir.remove(k);
+            virtualBooks.remove(k);
+            items[idx.first()].bookDir = path;
+            byDir[path] = idx;
         }
     }
     QHash<QString, QString> artByDir, embeddedFound;
@@ -1338,6 +1341,7 @@ bool writeTags(const QString &path, const QVariantMap &changes)
         {QStringLiteral("year"), QStringLiteral("DATE")},
         {QStringLiteral("trackNo"), QStringLiteral("TRACKNUMBER")},
         {QStringLiteral("disc"), QStringLiteral("DISCNUMBER")},
+        {QStringLiteral("composer"), QStringLiteral("COMPOSER")},   // audiobooks: the narrator
     };
 
     const QByteArray native = QFile::encodeName(path);
@@ -3399,4 +3403,70 @@ void Library::saveResume(const QString &path, double positionMs, double duration
         s.remove(resumeKey(path));
     else
         s.setValue(resumeKey(path), positionMs);
+}
+
+// ---- cleaning up an audiobook's tags ----
+
+QVariantMap Library::bookTags(const QString &key) const
+{
+    QVariantMap out;
+    const QVariantList parts = bookParts(key);
+    if (parts.isEmpty())
+        return out;
+    const QString path = parts.first().toMap().value(QStringLiteral("path")).toString();
+    const QByteArray native = QFile::encodeName(path);
+    TagLib::FileRef ref(native.constData());
+    if (ref.isNull() || !ref.file())
+        return out;
+    const TagLib::PropertyMap p = ref.file()->properties();
+    auto get = [&p](const char *k) {
+        const auto it = p.find(TagLib::String(k));
+        return it == p.end() || it->second.isEmpty() ? QString() : QString::fromStdString(it->second.front().to8Bit(true));
+    };
+    out.insert(QStringLiteral("title"), get("ALBUM"));
+    out.insert(QStringLiteral("author"), get("ALBUMARTIST").isEmpty() ? get("ARTIST") : get("ALBUMARTIST"));
+    out.insert(QStringLiteral("narrator"), get("COMPOSER"));
+    out.insert(QStringLiteral("year"), get("DATE").left(4));
+    out.insert(QStringLiteral("genre"), get("GENRE"));
+    out.insert(QStringLiteral("parts"), parts.size());
+    return out;
+}
+
+QString Library::editBook(const QString &key, const QVariantMap &changes)
+{
+    const QVariantList parts = bookParts(key);
+    if (parts.isEmpty())
+        return QStringLiteral("that book isn't in the collection any more");
+    QVariantMap common;
+    if (changes.contains(QStringLiteral("title"))) {
+        common.insert(QStringLiteral("album"), changes.value(QStringLiteral("title")));
+        if (parts.size() == 1)   // a one-file book: its own title too
+            common.insert(QStringLiteral("title"), changes.value(QStringLiteral("title")));
+    }
+    if (changes.contains(QStringLiteral("author"))) {
+        common.insert(QStringLiteral("albumArtist"), changes.value(QStringLiteral("author")));
+        common.insert(QStringLiteral("artist"), changes.value(QStringLiteral("author")));
+    }
+    if (changes.contains(QStringLiteral("narrator")))
+        common.insert(QStringLiteral("composer"), changes.value(QStringLiteral("narrator")));
+    if (changes.contains(QStringLiteral("year")))
+        common.insert(QStringLiteral("year"), changes.value(QStringLiteral("year")));
+    if (changes.contains(QStringLiteral("genre")))
+        common.insert(QStringLiteral("genre"), changes.value(QStringLiteral("genre")));
+    const bool number = changes.value(QStringLiteral("numberParts")).toBool() && parts.size() > 1;
+    if (common.isEmpty() && !number)
+        return QString();
+    QStringList failed;
+    for (int i = 0; i < parts.size(); ++i) {
+        const QString path = parts.at(i).toMap().value(QStringLiteral("path")).toString();
+        QVariantMap c = common;
+        if (number)
+            c.insert(QStringLiteral("trackNo"), QStringLiteral("%1/%2").arg(i + 1).arg(parts.size()));
+        if (!writeTags(path, c))
+            failed << QFileInfo(path).fileName();
+    }
+    rescan();   // the book may group differently now (and shows its new name)
+    if (failed.isEmpty())
+        return QString();
+    return QStringLiteral("couldn't save changes to: ") + failed.join(QStringLiteral(", "));
 }

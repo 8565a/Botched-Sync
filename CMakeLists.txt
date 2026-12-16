@@ -154,7 +154,7 @@ qt_add_resources(zunesync "qml"
         qml/SearchDialog.qml
         qml/Wordmark.qml
         qml/ModeToggle.qml
-        qml/ArtDialog.qml qml/BookCoverDialog.qml
+        qml/ArtDialog.qml qml/BookCoverDialog.qml qml/BookEditDialog.qml
         qml/MixTile.qml
         qml/VolumeControl.qml
         qml/VideoView.qml

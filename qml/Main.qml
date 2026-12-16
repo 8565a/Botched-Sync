@@ -1078,6 +1078,9 @@ Window {
         const path = background.pickFile("choose a cover image", "Images (*.jpg *.jpeg *.png *.webp *.bmp);;All files (*)")
         if (path !== "") artFinder.applyBookCoverFile(infoKey, library.urlFromPath(path))
     }
+    function editBook(book) {
+        openDialog(bookEditDialog, { key: book.key, tags: library.bookTags(book.key) })
+    }
     function findBookCover(book) {
         openDialog(bookCoverDialog, { infoKey: book.infoKey, title: book.title, author: book.author })
     }
@@ -1088,6 +1091,7 @@ Window {
     Component { id: tagFixDialog; TagFixDialog {} }
     Component { id: restoreDialog; RestoreDialog {} }
     Component { id: bookCoverDialog; BookCoverDialog {} }
+    Component { id: bookEditDialog; BookEditDialog {} }
 
     Connections {
         target: jellyfin

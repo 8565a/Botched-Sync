@@ -72,6 +72,7 @@ Item {
             { text: "Play", action: function() { root.playList(library.bookParts(b.key), 0) } },
             { text: "Open", action: function() { ab.book = b } },
             { text: "Send to Zune", action: function() { root.sendAudiobookToZune(library.bookParts(b.key), b.art) } },
+            { text: "Edit book info...", action: function() { root.editBook(b) } },
             { text: "Find cover...", action: function() { root.findBookCover(b) } },
             { text: "Look up every book's cover and series again", action: function() { artFinder.findBookInfo(true) } },
             { separator: true },
@@ -241,6 +242,12 @@ Item {
                     color: theme.accent
                     font.pixelSize: 17
                     onClicked: root.playList(ab.parts, 0)
+                }
+                LinkText {
+                    text: "edit info"
+                    font.pixelSize: 13
+                    anchors.bottom: parent.bottom
+                    onClicked: root.editBook(ab.book)
                 }
                 LinkText {
                     text: "find cover"

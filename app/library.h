@@ -151,6 +151,10 @@ public:
     // Book: { key (folder), title, author, art, series, seriesIndex, seriesLabel, parts, length }
     Q_INVOKABLE QVariantList audiobooks() const;
     Q_INVOKABLE QVariantList bookParts(const QString &key) const;
+    // Clean up an audiobook's tags in its files: { title, author, narrator, year, genre,
+    // numberParts (bool: track numbers 1..n in the order shown) }. Returns "" or what failed.
+    Q_INVOKABLE QVariantMap bookTags(const QString &key) const;
+    Q_INVOKABLE QString editBook(const QString &key, const QVariantMap &changes);
     Q_INVOKABLE QVariantList audiobookSeries() const;                       // [{ name, author, count, art }]
     Q_INVOKABLE QVariantList booksInSeries(const QString &series) const;    // in series order
     Q_INVOKABLE QStringList audiobookAuthors() const;
