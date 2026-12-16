@@ -33,6 +33,8 @@
 #include <QSettings>
 #include <QDataStream>
 #include <QStandardPaths>
+#include <QProcess>
+#include <QDateTime>
 
 #include <cstdio>
 #include <cstdlib>
@@ -195,13 +197,15 @@ bool implausibleSize(quint64 size, quint32 durationMs)
 }
 } // namespace
 
-// Can the Zune play this file as it is? (see sendSongs)
-static bool playsAsIs(const QString &path, const QString &ext, bool alwaysMp3)
+// Can the Zune play this file as it is? (see sendSongs) alwaysConvert: WMA and
+// AAC/M4A get converted too, except AAC when that's what you convert to.
+static bool playsAsIs(const QString &path, const QString &ext, bool alwaysConvert, bool toAac)
 {
     const bool mp3 = ext == QLatin1String("mp3");
     const bool m4a = ext == QLatin1String("m4a") || ext == QLatin1String("aac") || ext == QLatin1String("mp4");
     const bool wma = ext == QLatin1String("wma");
-    if (!mp3 && !((m4a || wma) && !alwaysMp3))
+    const bool keep = mp3 || (alwaysConvert ? (m4a && toAac) : (m4a || wma));
+    if (!keep)
         return false;
     TagLib::FileRef f(QFile::encodeName(path).constData());
     if (f.isNull() || !f.audioProperties())
@@ -211,12 +215,47 @@ static bool playsAsIs(const QString &path, const QString &ext, bool alwaysMp3)
         return false;
     if (mp3 && p->bitrate() > 320)
         return false;
+    if (m4a && p->bitrate() > 320)
+        return false;   // above what the Zune plays
     if (m4a) {
         if (auto *mp4 = dynamic_cast<TagLib::MP4::File *>(f.file()))
             if (mp4->audioProperties() && mp4->audioProperties()->codec() == TagLib::MP4::Properties::ALAC)
                 return false;   // Apple Lossless: the Zune can't play it
     }
     return true;
+}
+
+// A 256 kbps AAC (.m4a) the Zune plays, for the "convert to AAC" setting: ffmpeg's AAC
+// encoder, 44.1 or 48 kHz stereo, tags left off (they're set when it's sent). Returns a
+// temporary file (malloc'd path, like zune_arm_audio) or nullptr.
+static char *zuneAac(const QString &path, QString *error)
+{
+    QString ffmpeg = qEnvironmentVariable("ZUNE_FFMPEG");
+    if (ffmpeg.isEmpty())
+        ffmpeg = QStringLiteral("ffmpeg");
+    int rate = 44100;
+    {
+        TagLib::FileRef f(QFile::encodeName(path).constData());
+        if (!f.isNull() && f.audioProperties() && f.audioProperties()->sampleRate() == 48000)
+            rate = 48000;
+    }
+    const QString out = QDir::tempPath() + QStringLiteral("/botched-%1.m4a")
+        .arg(QString::fromLatin1(QCryptographicHash::hash(path.toUtf8() + QByteArray::number(QDateTime::currentMSecsSinceEpoch()),
+                                                          QCryptographicHash::Md5).toHex().left(12)));
+    QProcess p;
+    p.start(ffmpeg, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"), QStringLiteral("-i"), path,
+                     QStringLiteral("-vn"), QStringLiteral("-map_metadata"), QStringLiteral("-1"),
+                     QStringLiteral("-c:a"), QStringLiteral("aac"), QStringLiteral("-b:a"), QStringLiteral("256k"),
+                     QStringLiteral("-ar"), QString::number(rate), QStringLiteral("-ac"), QStringLiteral("2"),
+                     QStringLiteral("-movflags"), QStringLiteral("+faststart"), out});
+    if (!p.waitForFinished(10 * 60 * 1000) || p.exitCode() != 0 || QFileInfo(out).size() == 0) {
+        *error = QString::fromUtf8(p.readAllStandardError()).trimmed().section(QLatin1Char('\n'), -1);
+        if (error->isEmpty())
+            *error = p.errorString();
+        QFile::remove(out);
+        return nullptr;
+    }
+    return strdup(QFile::encodeName(out).constData());
 }
 
 // Puts sent songs into albums (adding to the Zune's own album when it has one) and
@@ -470,8 +509,11 @@ void DeviceWorker::sendVideo(const QString &path, const QVariantMap &item, const
 
 void DeviceWorker::sendSongs(const QVariantList &songs)
 {
-    const bool alwaysMp3 = QSettings().value(QStringLiteral("ui/zuneConvert"), QStringLiteral("needed")).toString()
-                           == QLatin1String("mp3");
+    // settings > zune: convert only when needed / always; to a 320 kbps MP3 or a 256 kbps AAC
+    const bool alwaysConvert = QSettings().value(QStringLiteral("ui/zuneConvert"), QStringLiteral("needed")).toString()
+                               == QLatin1String("mp3");
+    const bool toAac = QSettings().value(QStringLiteral("ui/zuneConvertTo"), QStringLiteral("mp3")).toString()
+                       == QLatin1String("aac");
     int sent = 0, failed = 0;
     QString problem;
     if (!m_dev) {
@@ -511,20 +553,21 @@ void DeviceWorker::sendSongs(const QVariantList &songs)
 
         // Goes as it is when the Zune plays it: an MP3 up to 320 kbps and 48 kHz (its tags
         // rewritten as ID3v2.3, which the Zune reads), and with "only when needed", WMA and
-        // AAC/M4A (not Apple Lossless). Everything else becomes a 320 kbps MP3, the best the
-        // Zune plays: FLAC, Ogg, Opus, WAV, ALAC, high sample rates, and with "always MP3",
-        // WMA and M4A too.
+        // AAC/M4A (not Apple Lossless). Everything else is converted to what settings say,
+        // a 320 kbps MP3 or a 256 kbps AAC: FLAC, Ogg, Opus, WAV, ALAC, high sample rates,
+        // and with "always convert", WMA and M4A too.
         const QString ext = QFileInfo(path).suffix().toLower();
         const QByteArray in = QFile::encodeName(path);
         char *temp = nullptr;
-        if (playsAsIs(path, ext, alwaysMp3))
+        if (playsAsIs(path, ext, alwaysConvert, toAac))
             temp = ext == QLatin1String("mp3") ? zune_retag(in.constData()) : nullptr;   // optional: the original goes if this fails
         else {
             emit statusChanged(QStringLiteral("converting %1 of %2 for your zune: %3").arg(i + 1).arg(songs.size()).arg(title));
-            temp = zune_arm_audio(in.constData());
+            QString why;
+            temp = toAac ? zuneAac(path, &why) : zune_arm_audio(in.constData());
             if (!temp) {
                 ++failed;
-                problem = QStringLiteral("Couldn't convert \"%1\": %2").arg(title, fromC(zune_get_error()));
+                problem = QStringLiteral("Couldn't convert \"%1\": %2").arg(title, toAac ? why : fromC(zune_get_error()));
                 continue;
             }
         }

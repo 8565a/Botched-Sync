@@ -219,22 +219,41 @@ Item {
                 Pivot {
                     id: convertPick
                     property string mode: String(library.setting("zuneConvert", "needed"))
-                    items: ["convert only when needed", "always 320 kbps mp3"]
-                    current: mode === "mp3" ? "always 320 kbps mp3" : "convert only when needed"
+                    items: ["convert only when needed", "always convert"]
+                    current: mode === "mp3" ? "always convert" : "convert only when needed"
                     size: 18
                     weight: Font.Normal
                     onPicked: (name) => {
-                        mode = name === "always 320 kbps mp3" ? "mp3" : "needed"
+                        mode = name === "always convert" ? "mp3" : "needed"   // "mp3": the setting's old name
                         library.setSetting("zuneConvert", mode)
+                    }
+                }
+                Pivot {
+                    id: convertTo
+                    property string to: String(library.setting("zuneConvertTo", "mp3"))
+                    items: ["320 kbps mp3", "256 kbps aac"]
+                    current: to === "aac" ? "256 kbps aac" : "320 kbps mp3"
+                    size: 18
+                    weight: Font.Normal
+                    onPicked: (name) => {
+                        to = name === "256 kbps aac" ? "aac" : "mp3"
+                        library.setSetting("zuneConvertTo", to)
                     }
                 }
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
+                    readonly property string target: convertTo.to === "aac" ? "256 kbps AAC" : "320 kbps MP3"
                     text: "Anything the Zune can't play well (FLAC, Ogg, Opus, WAV, Apple Lossless, or audio above 48 kHz or "
-                          + "320 kbps) is turned into a 320 kbps MP3 when it's sent, the best quality the Zune plays. "
+                          + "320 kbps) is turned into a " + target + " when it's sent. "
+                          + (convertTo.to === "aac"
+                             ? "AAC at 256 kbps sounds about as good as MP3 at 320 and takes a fifth less room. "
+                             : "320 kbps MP3 is the best quality MP3 the Zune plays. ")
                           + (convertPick.mode === "mp3"
-                             ? "WMA and AAC/M4A songs are turned into 320 kbps MP3s too. MP3s already at or under 320 kbps go as they are (making them bigger wouldn't make them sound better)."
+                             ? (convertTo.to === "aac"
+                                ? "WMA songs are converted too; AAC/M4A songs go as they are. "
+                                : "WMA and AAC/M4A songs are converted too. ")
+                               + "MP3s at or under 320 kbps go as they are (making them bigger wouldn't make them sound better)."
                              : "MP3, WMA and AAC/M4A songs the Zune plays go as they are.")
                           + " Your files here aren't changed."
                     color: theme.dim
