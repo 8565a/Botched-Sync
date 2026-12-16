@@ -1,9 +1,10 @@
 # Botched Sync
 
 **A fun, social, self-hostable Zune syncing app.** Botched Sync brings back
-the look of the original Zune desktop software on Linux. It's built with
+the look of the original Zune desktop software on Linux, Windows and Mac. It's built with
 social features and sharing in mind: you and your friends share music,
-audiobooks and listen parties through a small server you run yourselves.
+audiobooks and listen parties through a small server you run yourselves, and
+an Android app takes your music, podcasts and audiobooks with you.
 
 *Release: alpha 1.0.* Expect rough edges.
 
@@ -16,8 +17,17 @@ used mostly with the Zune 30. Other Zunes that libzune supports should work too.
 | --- | --- |
 | ![Squirt: a friend's songs you don't have yet, and the listen party panel](docs/screenshots/squirt.png) | ![Device: the Zune's storage, battery and songs](docs/screenshots/device.png) |
 
-**Get it:** the Linux AppImage is on the [Releases](https://github.com/8565a/Botched-Sync/releases) page,
-or build it yourself with the steps below.
+**Get it:** everything is on the [Releases](https://github.com/8565a/Botched-Sync/releases) page:
+
+| For | Release | File |
+| --- | --- | --- |
+| Linux | Botched Sync for Linux (latest build) | `.AppImage` |
+| Windows | Botched Sync for Windows (latest build) | `BotchedSync-Setup-….exe` |
+| Mac (Apple Silicon) | Botched Sync for Mac (latest build) | `.dmg` |
+| Android phone | Botched Sync for Android (latest build) | `.apk` |
+| Your server | Botched Sync server (latest build) | `install-relay.sh` and friends |
+
+Each one updates itself from its release. Install steps for each are below.
 
 ---
 
@@ -29,7 +39,8 @@ or build it yourself with the steps below.
 | **Server** | `server/` | The relay that lets friends share, plus an optional Matrix bot for album requests |
 | **Phone app** | `android/` | Botched Sync for Android: joins your friend group to stream and listen along |
 | Packaging | `packaging/`, `install.sh`, `uninstall.sh` | AppImage and .deb builders, installer and uninstaller |
-| Windows (experimental) | `windows/` | Windows build and installer; see `windows/README.md` |
+| Windows | `windows/` | Windows build and installer; see `windows/README.md` |
+| Mac | `packaging/make-mac.sh` | Mac app build (Apple Silicon) |
 
 You only need the **computer app** to use your Zune. The server and the phone
 app are for the social features.
@@ -60,6 +71,9 @@ app are for the social features.
   themselves. Episodes you finish on the Zune come off it and are marked played.
 - Audiobooks are converted ahead of time and split by chapter, so the Zune's
   next button skips chapters.
+- Where you got to in podcasts and audiobooks on the Zune comes back to the
+  computer (and your phone) when you plug it in. It only goes that way for
+  now: the Zune can't be told a new place yet.
 - See what's on the Zune by category (music, videos, podcasts, audiobooks,
   photos) and delete from it. A storage bar shows what uses the space.
 
@@ -71,6 +85,17 @@ app are for the social features.
   Nostr Wallet Connect wallet. You can stream sats for episodes you finish on
   your Zune.
 
+**Audiobooks**
+- Any folder of files is one book, whatever's in it (MP3s, or one `.m4b` per
+  chapter). A `.m4b` lying loose is a book of its own. CD1/Disc 2 folders join
+  the book above them. `Author/Series/Book` folders give the series.
+- A series shows as one tile; click it to pick the book, in series order.
+- Covers from the book's folder or file, or find missing ones (Audible and Open
+  Library), or pick your own picture.
+- Edit a book's info (title, author, narrator, year, genre, series and book
+  number, part numbers), saved into the files so other apps see it too.
+- Resume where you left off, on the computer, your phone or (read back) your Zune.
+
 **Jellyfin (optional)**
 - Browse and play your Jellyfin movies and shows, with continue watching,
   resume, and mark as watched kept in sync with the server.
@@ -81,9 +106,21 @@ app are for the social features.
   only what you pick, or nothing. A "songs you don't have" list shows what's
   new to you. Songs you delete never come back by themselves.
 - Share audiobooks too. A book only comes over when you ask for it.
-- **Listen parties:** listen to the same song at the same time as friends.
+- **Listen parties:** listen to the same song at the same time as friends,
+  from the computer or the phone.
 - **Requests:** ask the group for an album or an artist, and others can +1 it.
   It also works from Matrix with the optional request bot.
+
+**On your phone (Android, needs the server)**
+- Stream your own and your friends' music, or save it to the phone to play
+  offline. WMA songs are converted for the phone by your computer first.
+- Podcasts: your shows come from your computer's subscriptions, episodes
+  stream straight from each show's feed, and where you are and what you've
+  played stay in step with the computer.
+- Audiobooks: your computer's books, series and covers. Stream or save them,
+  with speed control and 30-second skips. Your place in the book carries over
+  between the phone, the computer and the Zune.
+- Join or host listen parties. The app updates itself.
 
 **Your year**
 - A yearly wrapped of what you listened to and watched, from December 1 to
@@ -213,6 +250,35 @@ so on) are listed at the top of `uninstall.sh`.
 
 ---
 
+## Install on Windows
+
+1. From **Botched Sync for Windows (latest build)** on the Releases page,
+   download `BotchedSync-Setup-….exe` and run it.
+2. At the end it opens Zadig, which gives the Zune the driver it needs. Plug in
+   the Zune, then in Zadig choose Options → **List All Devices**, pick the Zune,
+   make sure the box right of the green arrow says **WinUSB**, and press
+   **Replace Driver**. Unplug and replug the Zune.
+3. Start Botched Sync. First-time setup walks through the rest.
+
+The Windows app updates itself. More detail (and how to undo the driver) is in
+[`windows/README.md`](windows/README.md).
+
+---
+
+## Install on Mac
+
+1. From **Botched Sync for Mac (latest build)** on the Releases page, download
+   the `.dmg` (Apple Silicon: M1 and newer), open it and drag Botched Sync into
+   Applications.
+2. The first time, right-click Botched Sync and choose **Open** (it isn't
+   signed with an Apple developer ID). If macOS still refuses, use System
+   Settings → Privacy & Security → **Open Anyway**.
+
+No driver is needed. The Mac app updates itself. The Zune connection on a Mac
+hasn't been tried much yet.
+
+---
+
 ## Set up the server (for the social features)
 
 The relay is a tiny Python program that passes messages between the people in
@@ -297,13 +363,17 @@ everyone in the friend group to the room by itself.
 
 ## Install the phone app (Android)
 
-The phone app joins your friend group. You can browse what everyone has, stream
-it, and join listen parties. It doesn't sync a Zune and shares nothing itself.
+The phone app joins your friend group (it needs the server and your computer).
+You get your music, your friends' music, your podcasts and your audiobooks,
+streamed or saved for offline, and listen parties. It doesn't sync a Zune.
 
-**Get the APK:** each change to `android/` builds the app on GitHub. Open this
-repository's **Releases** page, find **Botched Sync for Android (latest
-build)**, and tap the `.apk` on your phone to install or update it. Android asks
-once to allow installs from your browser. It needs Android 8.0 or newer.
+**Get the APK:** open this repository's **Releases** page, find **Botched Sync
+for Android (latest build)**, and tap the `.apk` on your phone. Android asks
+once to allow installs from your browser. It needs Android 8.0 or newer. After
+that the app tells you when there's a new version and installs it for you.
+
+(**Botched Sync for Android: testing** is a separate build for trying a Zune
+plugged into the phone over USB. Most people want the latest build.)
 
 **Join your group:**
 
