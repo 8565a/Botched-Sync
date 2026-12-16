@@ -297,8 +297,6 @@ Window {
     }
     // Audiobooks start where you are in them (here or on your phone): the part, then the spot.
     // The place is kept every 10 seconds so the phone can carry on from it (phonebooks.cpp).
-    property string bookSeekPath: ""
-    property real bookSeekMs: 0
     property real bookLastSave: 0
     function timeText(ms) {
         const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60
@@ -309,19 +307,16 @@ Window {
         if (parts.length === 0) return
         const spot = library.bookPosition(parts[0].infoKey)
         var i = spot.part > 0 ? Math.min(spot.part, parts.length) - 1 : 0
-        bookSeekPath = spot.ms > 5000 ? parts[i].path : ""
-        bookSeekMs = spot.ms || 0
-        playList(parts, i)
+        // a book plays in order, even with shuffle on
+        listOrder = Array.prototype.slice.call(parts)
+        queue = listOrder
+        playAt(i)
+        bookLastSave = Date.now()   // nothing saved until it's had time to get there
+        if ((spot.ms || 0) > 5000) player.setPosition(spot.ms)   // waits for the file to load
     }
     function bookSpotTick() {
         const np = nowPlaying
         if (!isBook(np) || !np.infoKey) return
-        if (bookSeekPath !== "" && np.path === bookSeekPath) {
-            bookSeekPath = ""
-            if (player.position < 3000) player.setPosition(bookSeekMs)
-            bookLastSave = Date.now()
-            return
-        }
         if (Date.now() - bookLastSave > 10000 && player.position > 0) {
             bookLastSave = Date.now()
             library.saveBookPosition(np.infoKey, np.partNo || 1, player.position)
