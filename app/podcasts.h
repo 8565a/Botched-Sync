@@ -80,6 +80,9 @@ public:
     // matched to your subscriptions by feed and episode address: episode maps plus
     // zuneId, zuneMs and streamed (sats already streamed for it from the Zune).
     Q_INVOKABLE QVariantList finishedOnZune(const QVariantList &onZune) const;
+    // Episodes on the Zune (device.podcasts) that are played here or on the phone,
+    // though the Zune doesn't know: they come off it too.
+    Q_INVOKABLE QVariantList playedElsewhere(const QVariantList &onZune) const;
     Q_INVOKABLE void markStreamed(const QString &guid);
     int zuneCount() const;
     void setZuneCount(int n);

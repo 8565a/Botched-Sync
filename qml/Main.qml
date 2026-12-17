@@ -62,10 +62,8 @@ Window {
     function isPlayingEpisode(ep) { return ep && nowPlaying && nowPlaying.guid === ep.guid }
     // Jump to a spot in an episode, starting it first if something else is playing.
     function seekEpisode(ep, ms) {
-        if (!isPlayingEpisode(ep)) {
+        if (!isPlayingEpisode(ep))
             playMedia([ep], 0)
-            if (ep.feedUrl) podcasts.setPlayed(ep.feedUrl, [ep.guid], true)
-        }
         player.setPosition(ms)
         player.play()
     }
@@ -326,9 +324,36 @@ Window {
     // kept every 10 seconds so the phone can carry on from it (phonepodcasts.cpp).
     property string podResumeFor: ""
     property real podLastSave: 0
+    // Played (finished here, on the Zune, on the phone, or marked by hand): the episode's
+    // download goes (to the trash) here, the phone drops its copy, and it comes off the
+    // Zune the next time that's plugged in. One that's playing right now goes when it ends.
+    property var podPlayedPending: ({})   // guid -> feed, played but still playing
+    function markPodcastsPlayed(feed, guids) {
+        podcasts.setPlayed(feed, guids, true)
+        const playing = nowPlaying && nowPlaying.guid ? nowPlaying.guid : ""
+        const now = guids.filter(function(g) { return g !== playing })
+        if (now.length > 0) podcasts.deleteDownloads(feed, now)
+        if (now.length < guids.length) { var p = Object.assign({}, podPlayedPending); p[playing] = feed; podPlayedPending = p }
+    }
+    function dropFinishedDownloads() {
+        const playing = nowPlaying && nowPlaying.guid ? nowPlaying.guid : ""
+        var left = {}
+        for (var g in podPlayedPending) {
+            if (g === playing) left[g] = podPlayedPending[g]
+            else podcasts.deleteDownloads(podPlayedPending[g], [g])
+        }
+        podPlayedPending = left
+    }
+    onNowPlayingChanged: dropFinishedDownloads()
+    property string podFinishedFor: ""
     function podcastTick() {
         const np = nowPlaying
         if (!np || !np.guid || !np.feedUrl) { podResumeFor = ""; return }
+        // Played once you're in the last 20 seconds (like the phone), not when it starts.
+        if (podFinishedFor !== np.guid && player.duration > 60000 && player.position >= player.duration - 20000) {
+            podFinishedFor = np.guid
+            markPodcastsPlayed(np.feedUrl, [np.guid])
+        }
         if (podResumeFor !== np.guid) {
             podResumeFor = np.guid
             podLastSave = Date.now()
@@ -609,13 +634,15 @@ Window {
     function handleFinishedPodcasts() {
         if (finishedCheckedThisConnection) return false
         finishedCheckedThisConnection = true
-        const done = device.podcasts.filter(function(p) { return p.played })
+        const finished = device.podcasts.filter(function(p) { return p.played })
+        // and ones played here or on the phone that the Zune doesn't know about
+        const done = finished.concat(podcasts.playedElsewhere(device.podcasts))
         if (done.length === 0) return false
-        playStats.zunePodcasts(done)   // finished on the Zune: counts for "your year"
+        if (finished.length > 0) playStats.zunePodcasts(finished)   // finished on the Zune: counts for "your year"
         const known = podcasts.finishedOnZune(device.podcasts)
         for (var i = 0; i < known.length; i++) {
             const e = known[i]
-            podcasts.setPlayed(e.feedUrl, [e.guid], true)
+            root.markPodcastsPlayed(e.feedUrl, [e.guid])
             if (!e.streamed && wallet.connected && wallet.streamRate > 0 && e.value && e.value.length > 0) {
                 const minutes = Math.max(1, Math.round((e.zuneMs || e.ms || 0) / 60000))
                 wallet.stream(e, minutes * wallet.streamRate)
@@ -672,13 +699,13 @@ Window {
         const downloaded = list.filter(e => e.downloaded)
         const missing = list.filter(e => !e.downloaded)
         var items = [
-            { text: "Play", action: function() { root.playMedia(list, 0); podcasts.setPlayed(feed, [list[0].guid], true) } },
+            { text: "Play", action: function() { root.playMedia(list, 0) } },
             { text: "Episode details", action: function() { root.openEpisode(list[0]) } },
             { text: "Add to now playing", action: function() { root.addToNowPlaying(list) } }
         ]
         if (missing.length > 0)
             items.push({ text: "Download", action: function() { podcasts.download(feed, missing.map(e => e.guid)) } })
-        items.push({ text: "Mark as played", action: function() { podcasts.setPlayed(feed, guids, true) } })
+        items.push({ text: "Mark as played", action: function() { root.markPodcastsPlayed(feed, guids) } })
         items.push({ text: "Mark as unplayed", action: function() { podcasts.setPlayed(feed, guids, false) } })
         items.push({ text: list.length === 1 ? "Send to Zune" : "Send " + list.length + " to Zune",
                      action: function() { root.sendPodcastsToZune(list) } })
@@ -1342,7 +1369,7 @@ Window {
 
     Connections {
         target: player
-        function onEndOfMedia() { root.countPlay(); root.next() }
+        function onEndOfMedia() { root.countPlay(); root.next(); Qt.callLater(root.dropFinishedDownloads) }
         function onPositionChanged() { if (!root.playCounted) root.countPlay(); root.bookTick(); root.podcastTick(); root.bookSpotTick() }
         function onFailed(message) {
             if (root.nowPlaying)

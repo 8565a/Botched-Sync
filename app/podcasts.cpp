@@ -890,6 +890,26 @@ int Podcasts::takeZuneSpots(const QVariantList &onZune)
     return taken;
 }
 
+QVariantList Podcasts::playedElsewhere(const QVariantList &onZune) const
+{
+    QVariantList out;
+    for (const QVariant &v : onZune) {
+        const QVariantMap z = v.toMap();
+        if (z.value(QStringLiteral("played")).toBool())
+            continue;   // finishedOnZune has those
+        const int i = showIndex(z.value(QStringLiteral("feedUrl")).toString());
+        if (i < 0)
+            continue;
+        const QString from = z.value(QStringLiteral("sourceUrl")).toString();
+        for (const Episode &e : m_shows[i].episodes)
+            if (e.played && !from.isEmpty() && e.url == from) {
+                out.append(z);
+                break;
+            }
+    }
+    return out;
+}
+
 int Podcasts::zuneCount() const
 {
     const int n = QSettings().value(QStringLiteral("podcasts/zuneCount"), 3).toInt();

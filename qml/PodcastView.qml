@@ -48,10 +48,9 @@ Item {
         }
     })
 
+    // (it counts as played once it's nearly finished: see podcastTick in Main.qml)
     function play(list, index) {
         root.playMedia(list, index)
-        if (isFeed && list[index].guid)
-            podcasts.setPlayed(show.feedUrl, [list[index].guid], true)
     }
 
     // ---- top line: status and add ----
