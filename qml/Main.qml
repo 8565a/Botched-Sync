@@ -78,6 +78,7 @@ Window {
     }
     readonly property var nowChapter: nowChapterIndex >= 0 ? nowChapters[nowChapterIndex] : null
     onNowPlayingChanged: {
+        dropFinishedDownloads()   // a played podcast episode that was still playing: its download goes now
         if (hasExtras(nowPlaying)) loadExtras(nowPlaying)
         party.setNowPlaying(nowPlaying || {})   // hosting a listen party: everyone hears it too
     }
@@ -344,7 +345,6 @@ Window {
         }
         podPlayedPending = left
     }
-    onNowPlayingChanged: dropFinishedDownloads()
     property string podFinishedFor: ""
     function podcastTick() {
         const np = nowPlaying
