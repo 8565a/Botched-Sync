@@ -1029,6 +1029,33 @@ Window {
         })
     }
     // Every song on the Zune (device tab and settings > zune > music sync).
+    // Settings > zune > factory reset: erase everything on the Zune.
+    property real keepZuneEmptyUntil: 0
+    function confirmFactoryReset() {
+        if (!device.connected) { showMessage("plug in your zune", "Connect the Zune, wait for it to show up, then try again."); return }
+        if (device.busy) { showMessage("your zune is busy", "Wait for what it's doing now, then try again."); return }
+        const name = device.info.name || "your Zune"
+        openDialog(confirmDialog, {
+            title: "erase everything on " + name + "?",
+            message: "This puts the Zune back to empty, like new: every song, video, picture, podcast, audiobook and "
+                     + "playlist on it is erased. Your collection on this computer isn't touched, and the Zune's own "
+                     + "software stays, so it still starts. Its settings on the Zune itself (like its name) may stay.\n\n"
+                     + "Automatic syncing waits until you plug it in again later, so it stays empty for now; "
+                     + "\"sync now\" fills it back up whenever you like.\n\nThis can't be undone.",
+            confirmText: "erase everything",
+            onConfirm: function() {
+                root.keepZuneEmptyUntil = Date.now() + 15 * 60 * 1000
+                device.eraseZune()
+            }
+        })
+    }
+    Connections {
+        target: device
+        function onEraseFinished(ok, title, message) {
+            if (!ok) root.keepZuneEmptyUntil = 0
+            root.showMessage(title, message)
+        }
+    }
     function confirmDeleteAllMusicFromZune() {
         const list = device.songs
         if (!device.connected || device.busy || !list || list.length === 0) return
@@ -1293,7 +1320,14 @@ Window {
                 root.showMessage("some songs weren't deleted", deleted + " deleted, " + failed + " couldn't be removed from your Zune.")
         }
         function onConnectedChanged() {
-            if (device.connected) { root.musicSyncPending = true; Qt.callLater(root.zuneConnected) }
+            if (device.connected) {
+                root.musicSyncPending = true
+                if (Date.now() < root.keepZuneEmptyUntil) {   // just factory reset: don't fill it straight back up
+                    root.musicSyncPending = false
+                    root.podcastsSyncedThisConnection = true
+                }
+                Qt.callLater(root.zuneConnected)
+            }
             else { root.importCheckedThisConnection = false; root.removalsCheckedThisConnection = false; root.finishedCheckedThisConnection = false; root.podcastsSyncedThisConnection = false; root.zuneStopped = false; root.playsReadThisConnection = false; root.albumsFixedThisConnection = false; root.spotsTakenThisConnection = false }
         }
         function onSongsCopied(copied, failed, folder) {

@@ -5,6 +5,7 @@
 #include "zune.h"
 #include "zunerestore.h"
 #include "zunespots.h"
+#include "zunereset.h"
 #include "firmwareplan.h"
 
 #include <QBuffer>
@@ -1374,6 +1375,32 @@ void restoreStage(const char *stage, void *ctx)
 }
 } // namespace
 
+void DeviceWorker::eraseZune()
+{
+    if (!m_dev) {
+        emit eraseDone(false, QStringLiteral("plug in your zune"), QStringLiteral("The Zune isn't connected."));
+        return;
+    }
+    emit statusChanged(QStringLiteral("erasing your zune..."));
+    char err[300] = { 0 };
+    const int r = zreset_erase(m_dev, err, sizeof(err));
+    // Either way, let go of it: what libzune knew about it is out of date now, and the
+    // Zune rebuilds its library. It's picked up again by itself.
+    m_live = nullptr;
+    zr_forget(m_dev);
+    zune_sever(m_dev);
+    m_dev = nullptr;
+    emit detached();
+    emit statusChanged(QStringLiteral("plug in your zune"));
+    if (r == ZRESET_FORMATTED || r == ZRESET_DELETED_ALL)
+        emit eraseDone(true, QStringLiteral("your zune is empty"),
+                       QStringLiteral("Everything on it is erased. It may say it's updating its library, or restart, for a "
+                                      "minute; leave it plugged in and it shows up here again by itself (or unplug it and "
+                                      "plug it back in)."));
+    else
+        emit eraseDone(false, QStringLiteral("the zune wasn't erased"), QString::fromUtf8(err));
+}
+
 void DeviceWorker::restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild)
 {
     auto finish = [this](bool ok, const QString &title, const QString &message) {
@@ -1592,6 +1619,11 @@ Device::Device(QObject *parent)
             [this](int copied, int failed, const QString &folder) {
                 setBusy(false);
                 emit songsCopied(copied, failed, folder);
+            });
+    connect(m_worker, &DeviceWorker::eraseDone, this,
+            [this](bool ok, const QString &title, const QString &message) {
+                setBusy(false);
+                emit eraseFinished(ok, title, message);
             });
     connect(m_worker, &DeviceWorker::restoreDone, this,
             [this](bool ok, const QString &title, const QString &message) {
@@ -1865,6 +1897,23 @@ void Device::sendPodcasts(const QVariantList &episodes)
                 go();
         });
     }
+}
+
+void Device::eraseZune()
+{
+    if (m_busy) {
+        emit eraseFinished(false, QStringLiteral("the zune is busy"),
+                           QStringLiteral("Wait for what it's doing to finish, then try again."));
+        return;
+    }
+    if (!m_connected) {
+        emit eraseFinished(false, QStringLiteral("plug in your zune"),
+                           QStringLiteral("Connect the Zune, wait for it to show up here, then try again."));
+        return;
+    }
+    setBusy(true);
+    DeviceWorker *w = m_worker;
+    QMetaObject::invokeMethod(w, [w] { w->eraseZune(); }, Qt::QueuedConnection);
 }
 
 void Device::restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild)

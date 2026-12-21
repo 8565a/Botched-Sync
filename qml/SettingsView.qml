@@ -941,6 +941,23 @@ Item {
                     font.pixelSize: 15
                     onClicked: root.openRestore()
                 }
+                Item { width: 1; height: 4 }
+                ColumnHeader { text: "FACTORY RESET" }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: "Erase everything on the Zune and start it from empty: songs, videos, pictures, podcasts, audiobooks "
+                          + "and playlists. Your collection here isn't touched, and the Zune's software stays. You confirm first."
+                    color: theme.dim
+                    font.pixelSize: 13
+                }
+                LinkText {
+                    text: device.connected ? "erase everything on " + (device.info.name || "your zune") + "..." : "plug in your zune to reset it"
+                    enabled: device.connected && !device.busy
+                    color: device.connected ? theme.accent : theme.dim
+                    font.pixelSize: 15
+                    onClicked: root.confirmFactoryReset()
+                }
             }
             Column {
                 visible: settings.category === "about"
