@@ -1375,6 +1375,19 @@ void restoreStage(const char *stage, void *ctx)
 }
 } // namespace
 
+void DeviceWorker::renameZune(const QString &name)
+{
+    if (!m_dev) {
+        emit renamed(false, name, QStringLiteral("The Zune isn't connected."));
+        return;
+    }
+    if (zune_rename(m_dev, name.toUtf8().constData()) != 0) {
+        emit renamed(false, name, fromC(zune_get_error()));
+        return;
+    }
+    emit renamed(true, name, QString());
+}
+
 void DeviceWorker::eraseZune()
 {
     if (!m_dev) {
@@ -1620,6 +1633,14 @@ Device::Device(QObject *parent)
                 setBusy(false);
                 emit songsCopied(copied, failed, folder);
             });
+    connect(m_worker, &DeviceWorker::renamed, this, [this](bool ok, const QString &name, const QString &error) {
+        setBusy(false);
+        if (ok) {
+            m_info.insert(QStringLiteral("name"), name);
+            emit infoChanged();
+        }
+        emit renameFinished(ok, name, error);
+    });
     connect(m_worker, &DeviceWorker::eraseDone, this,
             [this](bool ok, const QString &title, const QString &message) {
                 setBusy(false);
@@ -1897,6 +1918,21 @@ void Device::sendPodcasts(const QVariantList &episodes)
                 go();
         });
     }
+}
+
+void Device::renameZune(const QString &name)
+{
+    const QString n = name.simplified().left(32);
+    if (n.isEmpty())
+        return;
+    if (m_busy || !m_connected) {
+        emit renameFinished(false, n, m_connected ? QStringLiteral("The Zune is busy. Wait for it to finish, then try again.")
+                                                  : QStringLiteral("Plug in your Zune first."));
+        return;
+    }
+    setBusy(true);
+    DeviceWorker *w = m_worker;
+    QMetaObject::invokeMethod(w, [w, n] { w->renameZune(n); }, Qt::QueuedConnection);
 }
 
 void Device::eraseZune()

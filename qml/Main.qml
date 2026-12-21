@@ -1029,6 +1029,20 @@ Window {
         })
     }
     // Every song on the Zune (device tab and settings > zune > music sync).
+    // Settings > zune: give the Zune a new name.
+    function renameZune() {
+        if (!device.connected) { showMessage("plug in your zune", "Connect the Zune, wait for it to show up, then try again."); return }
+        openDialog(promptDialog, {
+            title: "rename your zune", label: "its new name (up to 32 letters)", text: device.info.name || "", confirmText: "rename",
+            onAccept: function(name) { if (name.trim() !== "") device.renameZune(name) }
+        })
+    }
+    Connections {
+        target: device
+        function onRenameFinished(ok, name, error) {
+            if (!ok) root.showMessage("the name didn't change", error)
+        }
+    }
     // Settings > zune > factory reset: erase everything on the Zune.
     property real keepZuneEmptyUntil: 0
     function confirmFactoryReset() {

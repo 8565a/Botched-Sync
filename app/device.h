@@ -60,6 +60,8 @@ public slots:
     void restoreFirmware(const QVariantList &files, const QString &expectNk, int expectBuild);
     // Erase everything on the Zune (zunereset.h), then let go of it to rebuild.
     void eraseZune();
+    // The Zune's name (what it shows and the computer calls it).
+    void renameZune(const QString &name);
 
 signals:
     void tracksDeleted(const QVariantList &deletedIds, int failed);
@@ -73,6 +75,7 @@ signals:
     void orphansFound(const QVariantList &songs);
     void restoreDone(bool ok, const QString &title, const QString &message);
     void eraseDone(bool ok, const QString &title, const QString &message);
+    void renamed(bool ok, const QString &name, const QString &error);
     // other: {videos, photos, podcasts, audiobooks} lists
     void attached(const QVariantMap &info, const QVariantList &songs, const QVariantMap &other);
     void detached();
@@ -155,6 +158,8 @@ public:
     bool restoring() const { return m_restoring; }
     // Factory reset: erase everything on the Zune (settings > zune). Ends with eraseFinished.
     Q_INVOKABLE void eraseZune();
+    // Give the Zune a new name (settings > zune). Ends with renameFinished.
+    Q_INVOKABLE void renameZune(const QString &name);
 
 signals:
     void connectedChanged();
@@ -174,6 +179,7 @@ signals:
     void orphansFound(const QVariantList &songs);
     void restoreFinished(bool ok, const QString &title, const QString &message);
     void eraseFinished(bool ok, const QString &title, const QString &message);
+    void renameFinished(bool ok, const QString &name, const QString &error);
 
 private:
     QThread m_thread;

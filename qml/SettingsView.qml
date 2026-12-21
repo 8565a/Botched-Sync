@@ -197,6 +197,25 @@ Item {
                 visible: settings.category === "zune"
                 width: parent.width
                 spacing: 16
+                ColumnHeader { text: "YOUR ZUNE'S NAME" }
+                Row {
+                    spacing: 18
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: device.connected ? (device.info.name || "zune") : "no zune plugged in"
+                        color: device.connected ? theme.text : theme.dim
+                        font.pixelSize: 18
+                    }
+                    LinkText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: device.connected
+                        enabled: !device.busy
+                        text: "rename"
+                        font.pixelSize: 15
+                        onClicked: root.renameZune()
+                    }
+                }
+                Item { width: 1; height: 4 }
                 ColumnHeader { text: "THE FIRST TIME A ZUNE CONNECTS" }
                 Pivot {
                     items: ["copy its songs to this computer", "don't copy"]
