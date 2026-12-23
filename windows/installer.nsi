@@ -38,8 +38,9 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0-or-later"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${APP} (first-time setup opens)"
 !define MUI_FINISHPAGE_SHOWREADME ""
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Set up the Zune USB driver now (opens Zadig)"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Set up the Zune USB driver by hand now (Zadig; Botched Sync can also do it for you)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenZadig
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED   ; the app installs the driver itself
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\COPYING.txt"

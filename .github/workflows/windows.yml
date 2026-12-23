@@ -43,7 +43,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: git
+          install: git autoconf automake libtool make
           pacboy: >-
             toolchain:p cmake:p ninja:p pkgconf:p
             qt6-base:p qt6-declarative:p qt6-websockets:p qt6-tools:p qt6-imageformats:p
@@ -60,9 +60,29 @@ jobs:
           gh release download --repo pbatard/libwdi --pattern 'zadig-*.exe' --dir zadig
           if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
 
+      # The one-click Zune driver install: libwdi (what Zadig is built on) as a small
+      # helper, zune-driver.exe. It needs Microsoft's WinUSB redistributable files.
+      - name: Get libwdi and the WinUSB driver files
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/pbatard/libwdi.git libwdi
+          curl.exe -L "https://go.microsoft.com/fwlink/p/?LinkID=253170" -o wdk-redist.msi
+          Start-Process msiexec.exe -Wait -ArgumentList '/a', 'wdk-redist.msi', '/qn', "TARGETDIR=$PWD\libwdi\wdk"
+
+      - name: Build the Zune driver helper (libwdi)
+        run: |
+          cd libwdi
+          ./bootstrap.sh
+          ./configure --build=x86_64-w64-mingw32 --host=x86_64-w64-mingw32 --enable-examples-build \
+            --disable-debug --disable-shared --disable-32bit \
+            --with-wdkdir="wdk/Windows Kits/8.0" --with-wdfver=1011
+          make
+          ls -l examples/wdi-simple.exe
+
       - name: Build and package
         run: |
           export ZADIG="$(ls zadig/zadig-*.exe 2>/dev/null | head -1)"
+          export ZUNE_DRIVER="$PWD/libwdi/examples/wdi-simple.exe"
           set -o pipefail
           bash zunesync/windows/build.sh 2>&1 | tee build.log
 

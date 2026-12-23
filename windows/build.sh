@@ -8,7 +8,8 @@
 #     bash zunesync/windows/build.sh --deps     # --deps installs the build tools first
 #
 # The GitHub Actions workflow (.github/workflows/windows.yml) runs this too.
-# Optional: ZADIG=/path/to/zadig.exe bundles Zadig (the Zune driver helper).
+# Optional: ZADIG=/path/to/zadig.exe bundles Zadig (the Zune driver helper, by hand),
+# ZUNE_DRIVER=/path/to/wdi-simple.exe (from libwdi) the one-click driver install.
 # License: GPL-3.0-or-later
 set -euo pipefail
 
@@ -60,6 +61,8 @@ done
 # Licenses, and Zadig if we have it.
 cp "$LIBZUNE/LICENSE" "$STAGE/COPYING.txt"
 [ -n "${ZADIG:-}" ] && [ -f "$ZADIG" ] && cp "$ZADIG" "$STAGE/zadig.exe" && echo "bundled Zadig"
+# ZUNE_DRIVER=/path/to/wdi-simple.exe (libwdi): the one-click Zune driver install
+[ -n "${ZUNE_DRIVER:-}" ] && [ -f "$ZUNE_DRIVER" ] && cp "$ZUNE_DRIVER" "$STAGE/zune-driver.exe" && echo "bundled the Zune driver helper"
 cp "$HERE/windows/botched-sync.ico" "$STAGE/"
 
 say "4/4 making the installer"
