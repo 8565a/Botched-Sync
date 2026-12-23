@@ -99,6 +99,7 @@ qt_add_executable(zunesync
     app/zunerestore.h app/zunerestore.c
     app/zunespots.h app/zunespots.c
     app/zunereset.h app/zunereset.c
+    app/zunedrivercheck.h app/zunedrivercheck.cpp
     app/podcasts.h app/podcasts.cpp
     app/phonepodcasts.h app/phonepodcasts.cpp
     app/phonebooks.h app/phonebooks.cpp
@@ -133,6 +134,8 @@ qt_add_resources(zunesync "qml"
         qml/SearchBox.qml
         qml/GenreDialog.qml
         qml/TagFixDialog.qml
+        qml/ZuneDriverSteps.qml
+        qml/ZuneDriverDialog.qml
         qml/MusicView.qml
         qml/MediaView.qml
         qml/StorageBar.qml

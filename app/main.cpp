@@ -14,6 +14,7 @@
 #include "listenparty.h"
 #include "watchparty.h"
 #include "background.h"
+#include "zunedrivercheck.h"
 #include "zuneprep.h"
 #include "playstats.h"
 #include "updater.h"
@@ -206,6 +207,8 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("party"), &party);
     engine.rootContext()->setContextProperty(QStringLiteral("watchParty"), &watchParty);
     engine.rootContext()->setContextProperty(QStringLiteral("background"), &background);
+    ZuneDriverCheck zuneDriver;   // the Windows driver walkthrough
+    engine.rootContext()->setContextProperty(QStringLiteral("zuneDriver"), &zuneDriver);
     engine.rootContext()->setContextProperty(QStringLiteral("zunePrep"), &zunePrep);
     engine.rootContext()->setContextProperty(QStringLiteral("playStats"), &playStats);
     engine.rootContext()->setContextProperty(QStringLiteral("updater"), &updater);

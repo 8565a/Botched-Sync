@@ -197,6 +197,13 @@ Item {
                 visible: settings.category === "zune"
                 width: parent.width
                 spacing: 16
+                ColumnHeader { text: "ZUNE DRIVER"; visible: Qt.platform.os === "windows" }
+                LinkText {
+                    visible: Qt.platform.os === "windows"
+                    text: "set up the zune driver (step by step)..."
+                    font.pixelSize: 15
+                    onClicked: root.openZuneDriver()
+                }
                 ColumnHeader { text: "YOUR ZUNE'S NAME" }
                 Row {
                     spacing: 18

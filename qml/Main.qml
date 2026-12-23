@@ -1192,6 +1192,9 @@ Window {
         if (path !== "") artFinder.applyFile(artist, album, library.urlFromPath(path))
     }
     Component { id: tagFixDialog; TagFixDialog {} }
+    Component { id: zuneDriverDialog; ZuneDriverDialog {} }
+    // Windows: the checked Zune driver walkthrough (ZuneDriverSteps.qml)
+    function openZuneDriver() { openDialog(zuneDriverDialog, { wide: true }) }
     Component { id: restoreDialog; RestoreDialog {} }
     Component { id: bookCoverDialog; BookCoverDialog {} }
     Component { id: bookEditDialog; BookEditDialog {} }

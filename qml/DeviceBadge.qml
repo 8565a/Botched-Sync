@@ -51,14 +51,18 @@ Item {
         Text {
             width: parent.width
             elide: Text.ElideRight
-            text: device.connected ? library.formatSize(badge.info.free || 0) + " free" : device.status
+            text: device.connected ? library.formatSize(badge.info.free || 0) + " free"
+                  : Qt.platform.os === "windows" ? "not showing up? click to set it up" : device.status
             color: theme.dim
             font.pixelSize: 12
         }
     }
     MouseArea {
         anchors.fill: parent
-        cursorShape: device.connected ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: badge.clicked()
+        cursorShape: device.connected || Qt.platform.os === "windows" ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: {
+            if (!device.connected && Qt.platform.os === "windows") root.openZuneDriver()   // the driver walkthrough
+            else badge.clicked()
+        }
     }
 }

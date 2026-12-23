@@ -65,6 +65,12 @@ Rectangle {
             }
             friends.configure(true, serverBox.text.trim(), passwordBox.text, groupBox.text.trim(),
                               nameBox.text.trim(), matrixBox.text.trim())
+        } else if (current === "driver") {
+            if (!driverSteps.done) {
+                note = "Finish the steps above first: each one ticks itself off when it's done. "
+                     + "No Zune here right now? Use \"do this later\" (it's on the device page any time)."
+                return false
+            }
         } else if (current === "keys") {
             library.tmdbKey = tmdbBox.text.trim()
             library.tvdbKey = tvdbBox.text.trim()
@@ -193,34 +199,12 @@ Rectangle {
                 }
             }
 
-            // Windows only: the Zune needs the WinUSB driver (Zadig sets it up once).
-            Column {
+            // Windows only: the Zune needs the WinUSB driver. A checked walkthrough: each step
+            // has to pass before the next opens, and "next" waits for all of them.
+            ZuneDriverSteps {
+                id: driverSteps
                 visible: setup.current === "driver"
                 width: parent.width
-                spacing: 12
-                Text {
-                    width: parent.width
-                    wrapMode: Text.WordWrap
-                    color: theme.dim
-                    font.pixelSize: 14
-                    text: "On Windows the Zune needs a different USB driver (WinUSB) before Botched Sync can talk to it. "
-                          + "You only do this once per computer:\n\n"
-                          + "1. Plug in your Zune.\n"
-                          + "2. Open Zadig (below). In its Options menu, tick \"List All Devices\".\n"
-                          + "3. Pick your Zune from the list (it may show as \"Zune\" or by its name).\n"
-                          + "4. Make sure the box to the right of the green arrow says WinUSB, then press \"Replace Driver\" "
-                          + "(or \"Install Driver\") and wait for it to finish.\n"
-                          + "5. Unplug the Zune and plug it back in.\n\n"
-                          + "Note: after this, Microsoft's old Zune software won't see the Zune on this computer. To undo it, "
-                          + "open Device Manager, right-click the Zune and choose Uninstall device (tick \"delete the driver\"), then replug."
-                }
-                LinkText {
-                    text: library.bundledTool("zadig.exe") !== "" ? "open Zadig" : "download Zadig (zadig.akeo.ie)"
-                    color: theme.accent
-                    font.pixelSize: 17
-                    onClicked: Qt.openUrlExternally(library.bundledTool("zadig.exe") !== ""
-                                                    ? library.bundledTool("zadig.exe") : "https://zadig.akeo.ie/")
-                }
             }
 
             // Linux without the USB rule (the AppImage can't install it by itself).
@@ -448,7 +432,7 @@ Rectangle {
         }
         LinkText {
             visible: setup.shownSteps[setup.step].skip
-            text: "skip"
+            text: setup.current === "driver" ? "do this later" : "skip"
             font.pixelSize: 18
             onClicked: setup.next(false)
         }
